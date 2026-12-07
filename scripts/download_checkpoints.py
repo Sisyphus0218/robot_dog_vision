@@ -2,18 +2,29 @@ import argparse
 from pathlib import Path
 from urllib.request import urlretrieve
 
-import openvino as ov
-import torch
 from dotenv import set_key
 from huggingface_hub import hf_hub_download
-from torchreid.reid import models
-from torchreid.reid.utils import load_pretrained_weights
-from tqdm import tqdm
 from ultralytics import YOLO
 
 PROJECT_DIR = Path(__file__).resolve().parents[1]
-ENV_PATH = PROJECT_DIR / ".env"
 DEFAULT_CHECKPOINTS_DIR = PROJECT_DIR / "checkpoints"
+ENV_PATH = PROJECT_DIR / ".env"
+
+OSNET_WEIGHT_SUFFIX = (
+    "msmt17_combineall_256x128_amsgrad_ep150_stp60_"
+    "lr0.0015_b64_fb10_softmax_labelsmooth_flip_jitter.pth"
+)
+OSNET_WEIGHT_FILENAMES = {
+    "osnet_x0_25": f"osnet_x0_25_{OSNET_WEIGHT_SUFFIX}",
+    "osnet_x0_5": f"osnet_x0_5_{OSNET_WEIGHT_SUFFIX}",
+    "osnet_x0_75": f"osnet_x0_75_{OSNET_WEIGHT_SUFFIX}",
+    "osnet_x1_0": f"osnet_x1_0_{OSNET_WEIGHT_SUFFIX}",
+    "osnet_ibn_x1_0": f"osnet_ibn_x1_0_{OSNET_WEIGHT_SUFFIX}",
+    "osnet_ain_x1_0": (
+        "osnet_ain_x1_0_msmt17_256x128_amsgrad_ep50_"
+        "lr0.0015_coslr_b64_fb10_softmax_labsmth_flip_jitter.pth"
+    ),
+}
 
 
 def parse_args():
@@ -23,103 +34,81 @@ def parse_args():
     parser.add_argument(
         "--checkpoints_dir",
         type=str,
+        metavar="DIR",
         default=DEFAULT_CHECKPOINTS_DIR,
         help="Directory to save the downloaded checkpoints.",
+    )
+    parser.add_argument(
+        "--yolo",
+        type=str,
+        metavar="MODEL_NAME",
+        default="yolo26n",
+        help="YOLO model name (default: %(default)s).",
+    )
+    parser.add_argument(
+        "--osnet",
+        choices=tuple(OSNET_WEIGHT_FILENAMES),
+        default="osnet_x0_5",
+        help="OSNet model name (default: %(default)s).",
+    )
+    parser.add_argument(
+        "--mediapipe",
+        choices=("lite", "full", "heavy"),
+        default="full",
+        help="MediaPipe variant (default: %(default)s).",
     )
     return parser.parse_args()
 
 
-def download_checkpoints(checkpoints_dir: str | Path) -> None:
+def download_checkpoints(
+    checkpoints_dir: str | Path,
+    yolo_name: str = "yolo26n",
+    osnet_name: str = "osnet_x0_5",
+    mediapipe_variant: str = "full",
+) -> None:
     checkpoints_dir = Path(checkpoints_dir).expanduser().resolve()
     print(f"Checkpoints directory: {checkpoints_dir}")
-    print()
 
     # YOLO
-    print("Preparing YOLO26-N...")
-    yolo_path = checkpoints_dir / "yolo" / "yolo26n.pt"
+    print(f"\nPreparing YOLO ({yolo_name})...")
+    yolo_path = checkpoints_dir / "yolo" / f"{yolo_name}.pt"
     yolo_path.parent.mkdir(parents=True, exist_ok=True)
     model = YOLO(yolo_path)
-    yolo_model_path = Path(
-        model.export(format="openvino", imgsz=512, device="cpu")
-    ).resolve()
-    print(f"YOLO26-N is ready: {yolo_model_path}")
+    print(f"YOLO is ready: {yolo_path}")
 
     # OSNet
-    print("\nPreparing OSNet...")
+    print(f"\nPreparing OSNet ({osnet_name})...")
     osnet_path = Path(
         hf_hub_download(
             repo_id="kaiyangzhou/osnet",
-            filename=(
-                "osnet_x0_25_msmt17_combineall_256x128_amsgrad_ep150_stp60_"
-                "lr0.0015_b64_fb10_softmax_labelsmooth_flip_jitter.pth"
-            ),
+            filename=OSNET_WEIGHT_FILENAMES[osnet_name],
             local_dir=checkpoints_dir / "osnet",
         )
     ).resolve()
-
-    osnet_model = models.build_model(
-        name="osnet_x0_25",
-        num_classes=1000,
-        loss="softmax",
-        pretrained=False,
-        use_gpu=False,
-    )
-    load_pretrained_weights(osnet_model, str(osnet_path))
-    osnet_model.eval()
-
-    dummy_input = torch.randn(1, 3, 256, 128)
-    openvino_osnet = ov.convert_model(osnet_model, example_input=dummy_input)
-    openvino_osnet.reshape(
-        {openvino_osnet.input(0): ov.PartialShape([-1, 3, 256, 128])}
-    )
-
-    osnet_model_path = (
-        checkpoints_dir / "osnet" / "osnet_x0_25_openvino" / "osnet_x0_25.xml"
-    )
-    osnet_model_path.parent.mkdir(parents=True, exist_ok=True)
-    ov.save_model(openvino_osnet, osnet_model_path, compress_to_fp16=False)
-    print(f"OSNet is ready: {osnet_model_path}")
+    print(f"OSNet is ready: {osnet_path}")
 
     # MediaPipe
-    print("\nDownloading MediaPipe...")
-    mediapipe_path = checkpoints_dir / "mediapipe" / "pose_landmarker.task"
+    print(f"\nPreparing MediaPipe ({mediapipe_variant})...")
+    model_name = f"pose_landmarker_{mediapipe_variant}"
+    mediapipe_path = checkpoints_dir / "mediapipe" / f"{model_name}.task"
     mediapipe_path.parent.mkdir(parents=True, exist_ok=True)
     if not mediapipe_path.is_file():
         partial = mediapipe_path.with_suffix(".part")
-        with tqdm(
-            desc="MediaPipe", unit="B", unit_scale=True, unit_divisor=1024
-        ) as progress:
-
-            def report_progress(
-                block_count: int, block_size: int, total_size: int
-            ) -> None:
-                if total_size > 0:
-                    progress.total = total_size
-                downloaded = block_count * block_size
-                if total_size > 0:
-                    downloaded = min(downloaded, total_size)
-                progress.update(downloaded - progress.n)
-
-            urlretrieve(
-                "https://storage.googleapis.com/mediapipe-models/pose_landmarker/"
-                "pose_landmarker_full/float16/1/pose_landmarker_full.task",
-                partial,
-                reporthook=report_progress,
-            )
-        partial.replace(mediapipe_path)
-
-    if not mediapipe_path.is_file():
-        raise FileNotFoundError(
-            f"MediaPipe checkpoint was not created: {mediapipe_path}"
+        url = (
+            "https://storage.googleapis.com/mediapipe-models/pose_landmarker/"
+            f"{model_name}/float16/1/{model_name}.task"
         )
+        urlretrieve(url, partial)
+        partial.replace(mediapipe_path)
     print(f"MediaPipe is ready: {mediapipe_path}")
 
+    # Save model paths to the .env file.
     ENV_PATH.touch(exist_ok=True)
     model_paths = {
         "CHECKPOINTS_DIR": checkpoints_dir,
-        "YOLO_MODEL_PATH": yolo_model_path,
-        "OSNET_MODEL_PATH": osnet_model_path,
-        "POSE_MODEL_PATH": mediapipe_path,
+        "YOLO_PATH": yolo_path,
+        "OSNET_PATH": osnet_path,
+        "MEDIAPIPE_PATH": mediapipe_path,
     }
     for key, path in model_paths.items():
         set_key(
@@ -135,4 +124,9 @@ def download_checkpoints(checkpoints_dir: str | Path) -> None:
 
 if __name__ == "__main__":
     args = parse_args()
-    download_checkpoints(args.checkpoints_dir)
+    download_checkpoints(
+        checkpoints_dir=args.checkpoints_dir,
+        yolo_name=args.yolo,
+        osnet_name=args.osnet,
+        mediapipe_variant=args.mediapipe,
+    )

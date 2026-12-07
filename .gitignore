@@ -9,9 +9,11 @@ wheels/
 # Virtual environments
 .venv
 
-checkpoints/
-inputs/
-results/
-# tests/
+/.vscode
+/checkpoints
+/inputs
+/outputs
+/results
+/tests
 
 .env

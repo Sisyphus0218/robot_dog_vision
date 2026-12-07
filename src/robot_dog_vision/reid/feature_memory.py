@@ -9,7 +9,7 @@ class FeatureMemory:
         feature_dim: int,
         short_term_capacity: int,
         long_term_capacity: int,
-        device: str = "cpu",
+        device: str = "cuda",
     ):
         self.feature_dim = feature_dim
         self.device = torch.device(device)
@@ -35,9 +35,8 @@ class FeatureMemory:
     ) -> None:
         if features is None:
             return
-
         for feature in features:
-            self.short_term_memory.append(feature.detach().clone())
+            self.short_term_memory.append(feature.detach().to(device=self.device, copy=True))
 
     def add_long_term_memory(
         self,
@@ -45,9 +44,8 @@ class FeatureMemory:
     ) -> None:
         if features is None:
             return
-
         for feature in features:
-            self.long_term_memory.append(feature.detach().clone())
+            self.long_term_memory.append(feature.detach().to(device=self.device, copy=True))
 
     def clear_short_term_memory(self) -> None:
         self.short_term_memory.clear()

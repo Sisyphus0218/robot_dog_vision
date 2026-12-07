@@ -66,6 +66,7 @@ class VisionVisualizer:
         self.confidence_threshold = confidence_threshold
         self.current_frame: np.ndarray | None = None
         self._video_writer: cv2.VideoWriter | None = None
+        self._window_open = False
 
     def draw(
         self,
@@ -158,6 +159,7 @@ class VisionVisualizer:
     def show(self, delay_ms: int = 1) -> bool:
         frame = self._require_current_frame()
         cv2.imshow(self.window_name, frame)
+        self._window_open = True
         key = cv2.waitKey(delay_ms) & 0xFF
         return key in (ord("q"), 27)
 
@@ -195,4 +197,9 @@ class VisionVisualizer:
         if self._video_writer is not None:
             self._video_writer.release()
             self._video_writer = None
-        cv2.destroyAllWindows()
+        if self._window_open:
+            try:
+                cv2.destroyWindow(self.window_name)
+            except cv2.error:
+                pass
+            self._window_open = False

@@ -2,19 +2,16 @@
 
 ## Project Structure & Module Organization
 
-Package code lives under `src/robot_dog_vision/`. The top-level pipeline is in `robot_dog_vision.py`; focused subpackages handle frame sources (`source/`), person and target tracking (`tracking/`), re-identification (`reid/`), pose and position estimation (`pose/`, `position/`), follow control (`follow_controller/`), and rendering (`visualization/`). Put reusable code in the appropriate subpackage and expose public APIs through its `__init__.py`.
+Package code lives under `src/robot_dog_vision/`. Top-level modules include `robot_dog_vision.py` (main pipeline), `registration.py` (target registration), and `model_path.py` (checkpoint path loading). Focused subpackages handle frame sources (`source/`), person and target tracking (`tracking/`), re-identification (`reid/`), pose and position estimation (`pose/`, `position/`), follow control (`follow_controller/`), shared geometry types (`utils/`), and rendering (`visualization/`). Put reusable code in the appropriate subpackage and expose public APIs through its `__init__.py`.
 
 `scripts/download_checkpoints.py` retrieves model weights. Local media, checkpoints, and generated output belong in `inputs/`, `checkpoints/`, and `results/`; these paths are ignored by Git. Integration scripts currently live in `tests/`.
 
 ## Build, Test, and Development Commands
 
-- `uv sync --extra cpu` installs Python 3.12 dependencies with CPU PyTorch.
-- `uv sync --extra cu130` installs the CUDA 13.0 PyTorch variant.
-- `uv run python scripts/download_checkpoints.py` downloads the model checkpoints, exports YOLO and OSNet to OpenVINO for CPU inference, and records their paths in `.env`.
+- `uv sync` installs Python 3.12+ dependencies (default PyTorch index in `pyproject.toml` uses CUDA 12.6 / `cu126`).
+- `uv run python scripts/download_checkpoints.py` downloads the YOLO, OSNet, and MediaPipe checkpoints and records their paths in `.env`.
 - `uv build` creates wheel and source distributions.
-- `uv run python tests/test_video.py --video-path <path> --target-dir <path> --results-dir <path> --device cpu --reid` runs the offline color-video pipeline.
-- `uv run python tests/test_db3.py --bag-path <path> --target-dir <path> --results-dir <path> --device cpu --reid` runs the recorded RGB-D pipeline. Use `--no-reid` instead of `--reid` to select the highest-confidence tracked person without appearance matching.
-- Other `tests/test_*.py` scripts exercise registration or hardware-specific camera sources and may require local input files or devices.
+- `uv run python tests/test_video.py --video <path> --image-dir <path> --output-dir <path> --device cpu --reid` runs the offline color-video pipeline. Use `--no-reid` instead of `--reid` to select the highest-confidence tracked person without appearance matching.
 
 ## Coding Style & Naming Conventions
 

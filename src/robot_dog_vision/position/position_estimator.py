@@ -1,6 +1,6 @@
 import numpy as np
 
-from robot_dog_vision.pose.pose_estimator import Keypoint2D
+from robot_dog_vision.pose import Keypoint2D
 from robot_dog_vision.utils import Point2D, Point3D
 
 
@@ -8,6 +8,7 @@ class PositionEstimator:
     def __init__(
         self,
         intrinsics: np.ndarray | None = None,
+        confidence: float = 0.5,
     ) -> None:
         # intrinsics = [[fx, 0, cx],
         #               [0, fy, cy],
@@ -19,8 +20,11 @@ class PositionEstimator:
                 raise ValueError(
                     f"intrinsics must have shape (3, 3), got {intrinsics.shape}"
                 )
+            if intrinsics[0, 0] <= 0 or intrinsics[1, 1] <= 0:
+                raise ValueError("Camera focal lengths fx and fy must be positive")
 
         self.intrinsics = intrinsics
+        self.confidence = confidence
 
     @staticmethod
     def estimate_intrinsics(frame: np.ndarray) -> np.ndarray:
@@ -57,10 +61,15 @@ class PositionEstimator:
             Point3D: Camera-space coordinates in millimeters.
         """
 
+        if self.intrinsics is None:
+            raise RuntimeError("Camera intrinsics are not set")
+
         u, v = pixel.u, pixel.v
 
         fx = float(self.intrinsics[0, 0])
         fy = float(self.intrinsics[1, 1])
+        if fx <= 0.0 or fy <= 0.0:
+            raise ValueError("Camera focal lengths fx and fy must be positive")
         cx = float(self.intrinsics[0, 2])
         cy = float(self.intrinsics[1, 2])
 
@@ -93,7 +102,7 @@ class PositionEstimator:
         roi_depth = depth_mm[y1:y2, x1:x2]
         valid_depth = roi_depth[
             np.isfinite(roi_depth) & (roi_depth > 10) & (roi_depth < 10_000)
-        ]  # 1 cm～10 m
+        ]  # 1 cm - 10 m
 
         if valid_depth.size == 0:
             return None
@@ -125,7 +134,7 @@ class PositionEstimator:
         for pair in joint_pairs:
             for name in pair:
                 keypoint = pose.get(name)
-                if keypoint is None:
+                if keypoint is None or keypoint.confidence < self.confidence:
                     continue
                 depth = self.estimate_keypoint_depth(depth_mm, keypoint.position_2d)
                 if depth is None:

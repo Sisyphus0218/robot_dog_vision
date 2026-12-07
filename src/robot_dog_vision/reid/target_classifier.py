@@ -7,14 +7,12 @@ class TargetClassifier(nn.Module):
         self,
         feature_dim: int,
         regularization: float = 1.0,
-        threshold: float = 0.65,
-        device: str = "cpu",
+        device: str = "cuda",
     ) -> None:
         super().__init__()
 
         self.feature_dim = feature_dim
         self.regularization = regularization
-        self.threshold = threshold
         self.device = torch.device(device)
 
         # Initialize self.weight.

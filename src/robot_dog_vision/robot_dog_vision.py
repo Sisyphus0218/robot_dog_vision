@@ -3,18 +3,18 @@ from enum import Enum
 import numpy as np
 from dotenv import load_dotenv
 
-from robot_dog_vision.model_path import load_model_path
-from robot_dog_vision.source import RGBDFrame
-from robot_dog_vision.reid import FeatureExtractor, FeatureMemory, TargetClassifier
-from robot_dog_vision.tracking import PersonTracker, TargetTracker
-from robot_dog_vision.pose import PoseEstimator, Keypoint2D
-from robot_dog_vision.position import PositionEstimator
 from robot_dog_vision.follow_controller import (
     FollowController,
     RobotHardwareConfig,
     VelocityCommand,
     VelocityFeedback,
 )
+from robot_dog_vision.model_path import load_model_path
+from robot_dog_vision.pose import Keypoint2D, PoseEstimator
+from robot_dog_vision.position import PositionEstimator
+from robot_dog_vision.reid import FeatureExtractor, FeatureMemory, TargetClassifier
+from robot_dog_vision.source import RGBDFrame
+from robot_dog_vision.tracking import PersonTracker, TargetTracker
 
 
 class ControlMode(Enum):
@@ -29,17 +29,17 @@ class RobotDogVision:
         hardware: RobotHardwareConfig,
         intrinsics: np.ndarray | None = None,
         mode: ControlMode = ControlMode.HUMAN_FOLLOW,
-        device: str = "cpu",
+        device: str = "cuda",
         enable_reid: bool = True,
     ) -> None:
         load_dotenv()
-        yolo_model_path = load_model_path("YOLO_MODEL_PATH")
-        osnet_model_path = load_model_path("OSNET_MODEL_PATH")
-        pose_model_path = load_model_path("POSE_MODEL_PATH")
+        yolo_path = load_model_path("YOLO_PATH")
+        osnet_path = load_model_path("OSNET_PATH")
+        mediapipe_path = load_model_path("MEDIAPIPE_PATH")
 
         feature_dim = target_feature_memory.feature_dim
         feature_extractor = FeatureExtractor(
-            model_path=osnet_model_path,
+            model_path=osnet_path,
             feature_dim=feature_dim,
             device=device,
         )
@@ -55,7 +55,7 @@ class RobotDogVision:
         )
 
         self.person_tracker = PersonTracker(
-            model_path=yolo_model_path,
+            model_path=yolo_path,
             device=device,
         )
         self.target_tracker = TargetTracker(
@@ -66,8 +66,8 @@ class RobotDogVision:
             config=None,
             enable_reid=enable_reid,
         )
-        self.pose_estimator = PoseEstimator(model_path=pose_model_path)
 
+        self.pose_estimator = PoseEstimator(model_path=mediapipe_path)
         self.position_estimator = PositionEstimator(intrinsics=intrinsics)
         self.follow_controller = FollowController(hardware=hardware)
 
@@ -78,13 +78,13 @@ class RobotDogVision:
         rgbd_frame: RGBDFrame,
         velocity_feedback: VelocityFeedback | None = None,
     ):
-        persons = self.person_tracker.track(rgbd_frame.color_bgr)
-        target_bbox = self.target_tracker.track(
+        persons = self.person_tracker.track(rgbd_frame.color_bgr)  # list (empty if no people are tracked.)
+        target_bbox = self.target_tracker.track(  # BBox | None
             rgbd_frame.color_bgr,
             persons,
             rgbd_frame.frame_index,
         )
-        pose = self.pose_estimator.estimate(rgbd_frame.color_bgr, target_bbox)
+        pose = self.pose_estimator.estimate(rgbd_frame.color_bgr, target_bbox)  # dict[str, Keypoint2D] | None
 
         if self.mode is ControlMode.HUMAN_FOLLOW:
             velocity_command = self.follow_human(
@@ -125,3 +125,6 @@ class RobotDogVision:
     ) -> VelocityCommand:
         # TODO: Implement pose recognition logic here
         raise NotImplementedError("POSE_RECOGNITION mode is not implemented yet")
+
+    def close(self) -> None:
+        self.pose_estimator.close()

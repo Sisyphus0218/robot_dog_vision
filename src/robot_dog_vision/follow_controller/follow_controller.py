@@ -1,5 +1,5 @@
-from dataclasses import dataclass
 import math
+from dataclasses import dataclass
 
 import numpy as np
 
@@ -40,7 +40,7 @@ class FollowSettings:
 
     max_target_speed_mps: float = 1.5
 
-    timeout_threshold: float = 1.0
+    timeout_threshold: float = 0.5
 
 
 class FollowController:
@@ -75,11 +75,17 @@ class FollowController:
         hardware = self.hardware
         settings = self.settings
 
-        if velocity_feedback is None:
+        if velocity_feedback is None or not velocity_feedback.valid:
+            self.reset()
             return VelocityCommand(0.0, 0.0, 0.0, valid=False)
 
         if self.last_valid_timestamp_ms is not None:
             elapsed = (timestamp_ms - self.last_valid_timestamp_ms) / 1000.0
+            if elapsed < 0.0:
+                self.reset()
+                return VelocityCommand(0.0, 0.0, 0.0, valid=False)
+            if elapsed == 0.0:
+                return VelocityCommand(0.0, 0.0, 0.0, valid=False)
             if elapsed >= settings.timeout_threshold:
                 self.reset()
 
@@ -113,8 +119,6 @@ class FollowController:
             return VelocityCommand(0.0, 0.0, 0.0, valid=True)
 
         dt = (timestamp_ms - self.last_valid_timestamp_ms) / 1000.0
-        if dt <= 0.0:
-            return VelocityCommand(0.0, 0.0, 0.0, valid=False)
 
         # Filter position.
         human_position = self.filter(
@@ -228,9 +232,7 @@ class FollowController:
         velocity_feedback: VelocityFeedback,
         dt: float,
     ) -> np.ndarray:
-        """
-        Estimate target world velocity, expressed in the current body frame.
-        """
+        """Estimate target world velocity, expressed in the current body frame."""
         # Estimate velocity
         relative_velocity = (human_position[:2] - self.last_human_position[:2]) / dt
         rotation_velocity = velocity_feedback.wz * np.asarray(

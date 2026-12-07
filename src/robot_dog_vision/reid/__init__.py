@@ -6,6 +6,6 @@ from .target_classifier import TargetClassifier
 __all__ = [
     "FeatureExtractor",
     "FeatureMemory",
-    "calculate_similarity_scores",
     "TargetClassifier",
+    "calculate_similarity_scores",
 ]

@@ -1,4 +1,5 @@
 from __future__ import annotations
+
 from dataclasses import dataclass
 
 
@@ -15,7 +16,7 @@ class BBox:
             └────────────────┘
                              (x2, y2)
 
-    The right and bottom bounds are exclusive:
+    The right and bottom bounds are exclusive.
     """
 
     x1: int

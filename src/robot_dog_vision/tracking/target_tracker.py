@@ -5,10 +5,10 @@ import torch
 from tqdm import tqdm
 
 from robot_dog_vision.reid import (
-    calculate_similarity_scores,
     FeatureExtractor,
     FeatureMemory,
     TargetClassifier,
+    calculate_similarity_scores,
 )
 from robot_dog_vision.utils import BBox
 
@@ -25,7 +25,6 @@ class TargetTrackerConfig:
     reid_validation_tolerance: int = 2
     missing_frame_tolerance: int = 3
 
-    classifier_collect_interval: int = 1
     classifier_max_overlap_iou: float = 0.2
 
     min_negatives: int = 30
@@ -67,7 +66,6 @@ class TargetTracker:
         self.missing_frames = 0
 
         # target classifier
-        self.classifier_collect_interval = config.classifier_collect_interval
         self.classifier_max_overlap_iou = config.classifier_max_overlap_iou
         self.min_negatives = config.min_negatives
         self.min_positives = config.min_positives
@@ -118,9 +116,6 @@ class TargetTracker:
         self,
         frame_index: int,
     ) -> None:
-        if frame_index % self.classifier_collect_interval != 0:
-            return
-
         positive_count = self.positive_feature_memory.count
         negative_count = self.negative_feature_memory.count
         if positive_count < self.min_positives or negative_count < self.min_negatives:
@@ -258,7 +253,7 @@ class TargetTracker:
                 )
             elif score < self.reid_reject_threshold:  # fail
                 self.reid_validation_failures = self.reid_validation_tolerance
-            else:  # supcious
+            else:  # suspicious
                 self.reid_validation_failures += 1
 
             if self.reid_validation_failures < self.reid_validation_tolerance:

@@ -21,7 +21,7 @@ class PersonTracker:
         tracking_algorithm: str | Path = "botsort.yaml",
         confidence: float = 0.25,
         image_size: int = 512,
-        device: str = "cpu",
+        device: str = "cuda",
     ):
         self.model_path = Path(model_path)
         self.tracking_algorithm = tracking_algorithm
@@ -65,11 +65,10 @@ class PersonTracker:
         tracked_persons = []
         for box, track_id, confidence in zip(xyxy, track_ids, confidences):
             x1, y1, x2, y2 = np.rint(box).astype(int)
-            x1 = int(np.clip(x1, 0, frame_width - 1))
-            y1 = int(np.clip(y1, 0, frame_height - 1))
+            x1 = int(np.clip(x1, 0, frame_width))
+            y1 = int(np.clip(y1, 0, frame_height))
             x2 = int(np.clip(x2, 0, frame_width))
             y2 = int(np.clip(y2, 0, frame_height))
-
             if x2 <= x1 or y2 <= y1:
                 continue
 

@@ -1,7 +1,7 @@
-from collections import deque
 import argparse
-from pathlib import Path
 import time
+from collections import deque
+from pathlib import Path
 
 import numpy as np
 
@@ -14,24 +14,25 @@ from robot_dog_vision import (
 from robot_dog_vision.source import VideoFileSource
 from robot_dog_vision.visualization import VisionVisualizer
 
+
 def parse_args():
     parser = argparse.ArgumentParser(
         description="Test RobotDogVision with a color video."
     )
     parser.add_argument(
-        "--video-path",
+        "--video",
         type=Path,
         required=True,
         help="Path to the input video.",
     )
     parser.add_argument(
-        "--target-dir",
+        "--image-dir",
         type=Path,
         required=True,
         help="Directory containing target registration images.",
     )
     parser.add_argument(
-        "--results-dir",
+        "--output-dir",
         type=Path,
         required=True,
         help="Directory used to save registration and visualization results.",
@@ -39,8 +40,8 @@ def parse_args():
     parser.add_argument(
         "--device",
         type=str,
-        default="cpu",
-        help="Inference device (current OpenVINO checkpoints use cpu).",
+        default="cuda",
+        help="Inference device.",
     )
     parser.add_argument(
         "--reid",
@@ -53,19 +54,22 @@ def parse_args():
 
 def test_video(
     video_path: str | Path,
-    target_dir: str | Path,
-    results_dir: str | Path,
-    device: str = "cpu",
+    image_dir: str | Path,
+    output_dir: str | Path,
+    device: str = "cuda",
     enable_reid: bool = True,
 ) -> None:
-    # 1. 注册目标
     target_feature_memory = register(
-        image_dir=target_dir,
-        results_dir=results_dir,
+        image_dir=image_dir,
+        output_dir=output_dir,
         device=device,
     )
 
-    # 2. 占位硬件参数；视频没有深度，因此不会产生有效跟随速度
+    source = VideoFileSource(
+        name=Path(video_path).stem,
+        video_path=video_path,
+    )
+
     hardware = RobotHardwareConfig(
         camera_to_robot_rotation=np.eye(3, dtype=np.float64),
         camera_to_robot_translation_mm=np.zeros(3, dtype=np.float64),
@@ -78,13 +82,6 @@ def test_video(
         max_yaw_accel_radps2=1.0,
     )
 
-    # 3. 创建视频帧源
-    source = VideoFileSource(
-        name=Path(video_path).stem,
-        video_path=video_path,
-    )
-
-    # 4. 创建视觉系统，所有模型均使用 CPU
     vision = RobotDogVision(
         target_feature_memory=target_feature_memory,
         hardware=hardware,
@@ -94,7 +91,7 @@ def test_video(
     )
 
     visualizer = VisionVisualizer(
-        output_path=Path(results_dir) / "visualization.mp4",
+        output_path=Path(output_dir) / "visualization.mp4",
         fps=source.fps,
     )
 
@@ -109,7 +106,6 @@ def test_video(
             if frame is None:
                 break
 
-            # 离线视频测试假设机器狗保持静止
             velocity_feedback = VelocityFeedback(
                 vx=0.0,
                 vy=0.0,
@@ -153,7 +149,7 @@ def test_video(
             #     break
     finally:
         source.close()
-        vision.pose_estimator.close()
+        vision.close()
         visualizer.close()
 
     assert processed_frames > 0
@@ -162,9 +158,9 @@ def test_video(
 if __name__ == "__main__":
     args = parse_args()
     test_video(
-        video_path=args.video_path,
-        target_dir=args.target_dir,
-        results_dir=args.results_dir,
+        video_path=args.video,
+        image_dir=args.image_dir,
+        output_dir=args.output_dir,
         device=args.device,
         enable_reid=args.reid,
     )

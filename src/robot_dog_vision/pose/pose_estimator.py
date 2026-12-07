@@ -81,7 +81,6 @@ class PoseEstimator:
         x2 = int(np.clip(bbox.x2, 0, frame_width))
         y1 = int(np.clip(bbox.y1, 0, frame_height))
         y2 = int(np.clip(bbox.y2, 0, frame_height))
-
         if x2 <= x1 or y2 <= y1:
             return None
 
@@ -101,7 +100,11 @@ class PoseEstimator:
         keypoints: dict[str, Keypoint2D] = {}
 
         for name, landmark in zip(MEDIAPIPE_POSE_KEYPOINT_NAMES, landmarks):
-            confidence = min(landmark.visibility, landmark.presence)
+            visibility = (
+                0.0 if landmark.visibility is None else float(landmark.visibility)
+            )
+            presence = 0.0 if landmark.presence is None else float(landmark.presence)
+            confidence = min(visibility, presence)
 
             u = x1 + float(landmark.x) * crop_width
             v = y1 + float(landmark.y) * crop_height
