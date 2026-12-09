@@ -9,7 +9,7 @@ Package code lives under `src/robot_dog_vision/`. Top-level modules include `rob
 ## Build, Test, and Development Commands
 
 - `uv sync` installs Python 3.12+ dependencies (default PyTorch index in `pyproject.toml` uses CUDA 12.6 / `cu126`).
-- `uv run python scripts/download_checkpoints.py` downloads the YOLO, OSNet, and MediaPipe checkpoints and records their paths in `.env`.
+- `uv run python scripts/download_checkpoints.py` downloads the YOLO-Pose and OSNet checkpoints and records their paths in `.env`.
 - `uv build` creates wheel and source distributions.
 - `uv run python tests/test_video.py --video <path> --image-dir <path> --output-dir <path> --device cpu --reid` runs the offline color-video pipeline. Use `--no-reid` instead of `--reid` to select the highest-confidence tracked person without appearance matching.
 
@@ -19,7 +19,7 @@ Use four-space indentation, PEP 8 spacing, and type annotations for public inter
 
 ## Testing Guidelines
 
-Name new tests `test_<behavior>.py` and test functions `test_<behavior>`. Separate fast, deterministic unit tests from model-, media-, and hardware-dependent integration tests. Use fixtures or configurable paths instead of committing recordings or generated results. Always close frame sources, estimators, and visualizers in `finally` blocks. Document required devices and checkpoint setup in the test docstring.
+Name new tests `test_<behavior>.py` and test functions `test_<behavior>`. Separate fast, deterministic unit tests from model-, media-, and hardware-dependent integration tests. Use fixtures or configurable paths instead of committing recordings or generated results. Always close frame sources and visualizers in `finally` blocks. Document required devices and checkpoint setup in the test docstring.
 
 ## Commit & Pull Request Guidelines
 

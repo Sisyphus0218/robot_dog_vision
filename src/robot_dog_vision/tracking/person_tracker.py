@@ -10,6 +10,7 @@ from boxmot.structures import Boxes, Detections, Frame
 from ultralytics import YOLO
 
 from robot_dog_vision.feature import FeatureExtractor
+from robot_dog_vision.pose import Keypoint2D, build_pose_keypoints
 from robot_dog_vision.utils import BBox
 
 
@@ -17,6 +18,7 @@ from robot_dog_vision.utils import BBox
 class TrackedPerson:
     id: int
     bbox: BBox
+    pose: dict[str, Keypoint2D]
     confidence: float
     feature: torch.Tensor
 
@@ -63,16 +65,21 @@ class PersonTracker:
         )[0]
 
         boxes = result.boxes
+        kpts = result.keypoints
         if boxes is None or len(boxes) == 0:
             xyxy = torch.empty((0, 4), dtype=torch.float32)
             scores = torch.empty(0, dtype=torch.float32)
             class_ids = torch.empty(0, dtype=torch.int64)
+            kpts_xy = None
+            kpts_conf = None
         else:
             xyxy = boxes.xyxy.detach().cpu().to(torch.float32)
             scores = boxes.conf.detach().cpu().to(torch.float32)
             class_ids = boxes.cls.detach().cpu().to(torch.int64)
             valid = (xyxy[:, 2] > xyxy[:, 0]) & (xyxy[:, 3] > xyxy[:, 1])
             xyxy, scores, class_ids = xyxy[valid], scores[valid], class_ids[valid]
+            kpts_xy = kpts.xy.detach().cpu().numpy()[valid.numpy()]
+            kpts_conf = kpts.conf.detach().cpu().numpy()[valid.numpy()]
 
         detections = Detections(
             geometry=Boxes(xyxy),
@@ -126,6 +133,9 @@ class PersonTracker:
                 TrackedPerson(
                     id=int(track_id),
                     bbox=BBox(x1, y1, x2, y2),
+                    pose=build_pose_keypoints(
+                        kpts_xy[det_idx], kpts_conf[det_idx], frame_width, frame_height
+                    ),
                     confidence=float(conf),
                     feature=embeddings[det_idx],
                 )

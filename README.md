@@ -34,19 +34,18 @@ Download the default model checkpoints.
 uv run python scripts/download_checkpoints.py
 ```
 
-| Model                          | Purpose                                      | Source      |
-| ------------------------------ | -------------------------------------------- | ----------- |
-| YOLO26n                        | Person detection                             | Ultralytics |
-| OSNet x0.5, trained on MSMT17  | Appearance feature extraction (BoxMOT & ReID)| OSNet       |
-| MediaPipe Pose Landmarker Full | Pose estimation                              | MediaPipe   |
+| Model                         | Purpose                                       | Source      |
+| ----------------------------- | --------------------------------------------- | ----------- |
+| YOLO26n-pose                  | Person detection and pose estimation          | Ultralytics |
+| OSNet x0.5, trained on MSMT17 | Appearance feature extraction (BoxMOT & ReID) | OSNet       |
 
 By default, the checkpoints are saved under `checkpoints/`. The checkpoint paths are saved to `.env`, which is used by the package to locate the models.
 
 NOTE: You can choose the model variants and where to save the checkpoints.
-For example, download YOLO26s, OSNet x0.25, and MediaPipe Pose Landmarker Lite to `checkpoints/custom`:
+For example, download YOLO26s-pose and OSNet x0.25 to `checkpoints/custom`:
 
 ```Shell
-uv run python scripts/download_checkpoints.py --checkpoints_dir checkpoints/custom --yolo yolo26s --osnet osnet_x0_25 --mediapipe lite
+uv run python scripts/download_checkpoints.py --checkpoints_dir checkpoints/custom --yolo-pose yolo26s-pose --osnet osnet_x0_25
 ```
 
 ## Testing

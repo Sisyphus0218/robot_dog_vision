@@ -1,3 +1,3 @@
-from .pose_estimator import Keypoint2D, PoseEstimator
+from .keypoints import COCO_POSE_KEYPOINT_NAMES, Keypoint2D, build_pose_keypoints
 
-__all__ = ["Keypoint2D", "PoseEstimator"]
+__all__ = ["COCO_POSE_KEYPOINT_NAMES", "Keypoint2D", "build_pose_keypoints"]

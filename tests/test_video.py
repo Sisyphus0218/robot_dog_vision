@@ -149,7 +149,6 @@ def test_video(
             #     break
     finally:
         source.close()
-        vision.close()
         visualizer.close()
 
     assert processed_frames > 0

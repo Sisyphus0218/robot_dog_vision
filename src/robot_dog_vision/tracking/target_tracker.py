@@ -4,7 +4,6 @@ import torch
 from tqdm import tqdm
 
 from robot_dog_vision.feature import FeatureMemory
-from robot_dog_vision.utils import BBox
 
 from .person_tracker import TrackedPerson
 
@@ -196,8 +195,8 @@ class TargetTracker:
         self,
         tracked_persons: list[TrackedPerson],
         frame_index: int,
-    ) -> BBox | None:
-        """Update tracking state and return the target box, or None if absent."""
+    ) -> TrackedPerson | None:
+        """Update tracking state and return the tracked target, or None if absent."""
         if not self.enable_reid:
             if not tracked_persons:
                 self.state = "SEARCHING"
@@ -207,11 +206,11 @@ class TargetTracker:
             target = max(tracked_persons, key=lambda person: person.confidence)
             self.state = "TRACKING"
             self.target_id = target.id
-            return target.bbox
+            return target
 
         target = self.update_target_state(
             tracked_persons=tracked_persons,
             frame_index=frame_index,
         )
 
-        return target.bbox if target is not None else None
+        return target

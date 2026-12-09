@@ -31,8 +31,8 @@ def register(
     load_dotenv()
 
     # ---------- Detect Target ----------
-    yolo_path = load_model_path("YOLO_PATH")
-    target_detector = YOLO(yolo_path)
+    yolo_pose_path = load_model_path("YOLO_POSE_PATH")
+    target_detector = YOLO(yolo_pose_path)
     predict_kwargs = {
         "source": str(image_dir),
         "classes": [0],  # Class 0 in COCO is person.
