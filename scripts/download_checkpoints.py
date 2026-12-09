@@ -78,13 +78,18 @@ def download_checkpoints(
 
     # OSNet
     print(f"\nPreparing OSNet ({osnet_name})...")
-    osnet_path = Path(
-        hf_hub_download(
-            repo_id="kaiyangzhou/osnet",
-            filename=OSNET_WEIGHT_FILENAMES[osnet_name],
-            local_dir=checkpoints_dir / "osnet",
+    osnet_dir = checkpoints_dir / "osnet"
+    osnet_dir.mkdir(parents=True, exist_ok=True)
+    osnet_path = (osnet_dir / f"{osnet_name}_msmt17.pt").resolve()
+    if not osnet_path.is_file():
+        downloaded = Path(
+            hf_hub_download(
+                repo_id="kaiyangzhou/osnet",
+                filename=OSNET_WEIGHT_FILENAMES[osnet_name],
+                local_dir=osnet_dir,
+            )
         )
-    ).resolve()
+        downloaded.replace(osnet_path)
     print(f"OSNet is ready: {osnet_path}")
 
     # MediaPipe

@@ -34,11 +34,11 @@ Download the default model checkpoints.
 uv run python scripts/download_checkpoints.py
 ```
 
-| Model                          | Purpose                       | Source      |
-| ------------------------------ | ----------------------------- | ----------- |
-| YOLO26n                        | Person detection and tracking | Ultralytics |
-| OSNet x0.5, trained on MSMT17  | Appearance feature extraction | OSNet       |
-| MediaPipe Pose Landmarker Full | Pose estimation               | MediaPipe   |
+| Model                          | Purpose                                      | Source      |
+| ------------------------------ | -------------------------------------------- | ----------- |
+| YOLO26n                        | Person detection                             | Ultralytics |
+| OSNet x0.5, trained on MSMT17  | Appearance feature extraction (BoxMOT & ReID)| OSNet       |
+| MediaPipe Pose Landmarker Full | Pose estimation                              | MediaPipe   |
 
 By default, the checkpoints are saved under `checkpoints/`. The checkpoint paths are saved to `.env`, which is used by the package to locate the models.
 

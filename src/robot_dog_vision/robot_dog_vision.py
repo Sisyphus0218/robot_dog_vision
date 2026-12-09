@@ -3,6 +3,7 @@ from enum import Enum
 import numpy as np
 from dotenv import load_dotenv
 
+from robot_dog_vision.feature import FeatureExtractor, FeatureMemory
 from robot_dog_vision.follow_controller import (
     FollowController,
     RobotHardwareConfig,
@@ -12,7 +13,6 @@ from robot_dog_vision.follow_controller import (
 from robot_dog_vision.model_path import load_model_path
 from robot_dog_vision.pose import Keypoint2D, PoseEstimator
 from robot_dog_vision.position import PositionEstimator
-from robot_dog_vision.reid import FeatureExtractor, FeatureMemory, TargetClassifier
 from robot_dog_vision.source import RGBDFrame
 from robot_dog_vision.tracking import PersonTracker, TargetTracker
 
@@ -43,26 +43,14 @@ class RobotDogVision:
             feature_dim=feature_dim,
             device=device,
         )
-        negative_feature_memory = FeatureMemory(
-            feature_dim=feature_dim,
-            short_term_capacity=100,
-            long_term_capacity=500,
-            device=device,
-        )
-        target_classifier = TargetClassifier(
-            feature_dim=feature_dim,
-            device=device,
-        )
 
         self.person_tracker = PersonTracker(
-            model_path=yolo_path,
+            detector_path=yolo_path,
+            feature_extractor=feature_extractor,
             device=device,
         )
         self.target_tracker = TargetTracker(
-            feature_extractor=feature_extractor,
-            positive_feature_memory=target_feature_memory,
-            negative_feature_memory=negative_feature_memory,
-            target_classifier=target_classifier,
+            target_feature_memory=target_feature_memory,
             config=None,
             enable_reid=enable_reid,
         )
@@ -78,13 +66,9 @@ class RobotDogVision:
         rgbd_frame: RGBDFrame,
         velocity_feedback: VelocityFeedback | None = None,
     ):
-        persons = self.person_tracker.track(rgbd_frame.color_bgr)  # list (empty if no people are tracked.)
-        target_bbox = self.target_tracker.track(  # BBox | None
-            rgbd_frame.color_bgr,
-            persons,
-            rgbd_frame.frame_index,
-        )
-        pose = self.pose_estimator.estimate(rgbd_frame.color_bgr, target_bbox)  # dict[str, Keypoint2D] | None
+        persons = self.person_tracker.track(rgbd_frame.color_bgr)
+        target_bbox = self.target_tracker.track(persons, rgbd_frame.frame_index)
+        pose = self.pose_estimator.estimate(rgbd_frame.color_bgr, target_bbox)
 
         if self.mode is ControlMode.HUMAN_FOLLOW:
             velocity_command = self.follow_human(

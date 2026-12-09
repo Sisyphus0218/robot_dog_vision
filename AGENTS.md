@@ -2,9 +2,9 @@
 
 ## Project Structure & Module Organization
 
-Package code lives under `src/robot_dog_vision/`. Top-level modules include `robot_dog_vision.py` (main pipeline), `registration.py` (target registration), and `model_path.py` (checkpoint path loading). Focused subpackages handle frame sources (`source/`), person and target tracking (`tracking/`), re-identification (`reid/`), pose and position estimation (`pose/`, `position/`), follow control (`follow_controller/`), shared geometry types (`utils/`), and rendering (`visualization/`). Put reusable code in the appropriate subpackage and expose public APIs through its `__init__.py`.
+Package code lives under `src/robot_dog_vision/`. Top-level modules include `robot_dog_vision.py` (main pipeline), `registration.py` (target registration), and `model_path.py` (checkpoint path loading). Focused subpackages handle frame sources (`source/`), person and target tracking (`tracking/`), appearance feature extraction and memory (`feature/`), pose and position estimation (`pose/`, `position/`), follow control (`follow_controller/`), shared geometry types (`utils/`), and rendering (`visualization/`). Put reusable code in the appropriate subpackage and expose public APIs through its `__init__.py`.
 
-`scripts/download_checkpoints.py` retrieves model weights. Local media, checkpoints, and generated output belong in `inputs/`, `checkpoints/`, and `results/`; these paths are ignored by Git. Integration scripts currently live in `tests/`.
+`scripts/download_checkpoints.py` retrieves model weights. Local media, checkpoints, and generated output belong in `inputs/`, `checkpoints/`, `outputs/`, and `results/`; these paths are ignored by Git. Integration scripts currently live in `tests/`.
 
 ## Build, Test, and Development Commands
 
