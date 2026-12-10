@@ -28,6 +28,10 @@ dependencies = [
 requires = ["hatchling"]
 build-backend = "hatchling.build"
 
+[project.optional-dependencies]
+camera = ["pyrealsense2"]
+db3 = ["rosbags>=0.11.0"]
+
 [tool.hatch.build.targets.wheel]
 packages = ["src/robot_dog_vision"]
 

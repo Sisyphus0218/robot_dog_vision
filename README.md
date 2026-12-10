@@ -2,6 +2,12 @@
 
 A vision pipeline for target-person registration and tracking, pose and 3D position estimation, and robot-dog following control.
 
+## NK pose recognition and SDK integration
+
+See [NK_INTEGRATION.md](NK_INTEGRATION.md) for the complete change inventory,
+tested-code provenance, camera/DB3 pose runner, SDK off/dry-run/live commands,
+offline verification and the remaining requirements for real-robot following.
+
 ## Installation
 
 Clone the repository and enter the project directory.

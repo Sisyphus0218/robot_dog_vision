@@ -1,0 +1,274 @@
+"""基于人体关键点的姿势/动作识别。"""
+
+from collections import deque
+
+import math
+
+from .pose_stability import StaticHoldMixin
+from .recognition_utils import (
+    ARMS_CROSS_DISTANCE_SCORE_RANGE,
+    ARMS_CROSS_DISTANCE_THRESHOLD,
+    FINAL_CONFIDENCE_THRESHOLD,
+    HISTORY_LENGTH,
+    MIN_QUALITY_SCORE,
+    POINT_ARM_ANGLE_SCORE_RANGE,
+    POINT_ARM_ANGLE_THRESHOLD,
+    POINT_HORIZONTAL_SCORE_RANGE,
+    POINT_HORIZONTAL_THRESHOLD,
+    RAISE_HAND_MARGIN_SCORE_RANGE,
+    RAISE_HAND_MARGIN_THRESHOLD,
+    SMOOTHING_ALPHA,
+    SQUAT_KNEE_ANGLE_SCORE_RANGE,
+    SQUAT_KNEE_ANGLE_THRESHOLD,
+    VISIBILITY_THRESHOLD,
+    WAVE_AMPLITUDE_SCORE_RANGE,
+    WAVE_AMPLITUDE_THRESHOLD,
+    WAVE_DELTA_THRESHOLD,
+    WAVE_HAND_HEIGHT_THRESHOLD,
+    WAVE_REVERSAL_SCORE_RANGE,
+    WAVE_REVERSAL_THRESHOLD,
+    WAVE_WINDOW_FRAMES,
+    angle_degrees,
+    clamp,
+    distance,
+    score_above,
+    score_below,
+)
+
+
+class PoseRecognizer(StaticHoldMixin):
+    """人体姿势/动作识别器。"""
+
+    def __init__(self, enable_static_hold=True):
+        """功能：初始化识别器和时序缓存。
+
+        输入：
+            enable_static_hold: 是否启用静态动作持续时间确认。
+
+        输出：
+            PoseRecognizer 实例。
+        """
+        self.history = deque(maxlen=HISTORY_LENGTH)
+        self.smoothed_points = {}
+        self.enable_static_hold = enable_static_hold
+        self.pending_static_label = None
+        self.pending_static_start = 0.0
+        self.pending_static_last_seen = 0.0
+        self.pending_static_confidence = 0.0
+        self.pending_static_confirmed = False
+
+    def recognize(self, pose_result):
+        """功能：根据 MediaPipe 关键点输出姿势/动作类别。
+
+        输入：
+            pose_result: pose_estimator 输出的关键点检测结果。
+
+        输出：
+            dict，包含 label、confidence、source、quality_score、reason。
+        """
+        if not pose_result.get("has_pose"):
+            return self._apply_static_hold(self._unknown("no_pose", pose_result, 0.0))
+
+        frame_data = self._preprocess(pose_result)
+        self.history.append(frame_data)
+        quality = frame_data["quality_score"]
+        if quality < MIN_QUALITY_SCORE:
+            return self._apply_static_hold(self._unknown("low_keypoint_quality", pose_result, quality))
+
+        candidates = self._detect_static(frame_data)
+        wave = self._detect_wave()
+        if wave:
+            candidates.append(wave)
+        raw_result = self._fuse(candidates, frame_data)
+        raw_result.update({
+            "frame_index": pose_result.get("frame_index", 0),
+            "timestamp": pose_result.get("timestamp", 0.0),
+            "track_id": pose_result.get("track_id", 0),
+            "quality_score": quality,
+        })
+        return self._apply_static_hold(raw_result)
+
+    def _preprocess(self, pose_result):
+        points = {}
+        for name, point in {p["name"]: dict(p) for p in pose_result["keypoints"]}.items():
+            prev = self.smoothed_points.get(name)
+            sx = point["x"] if prev is None else SMOOTHING_ALPHA * point["x"] + (1 - SMOOTHING_ALPHA) * prev["x"]
+            sy = point["y"] if prev is None else SMOOTHING_ALPHA * point["y"] + (1 - SMOOTHING_ALPHA) * prev["y"]
+            # 先平滑再归一化，可以减少阈值附近的类别抖动。
+            self.smoothed_points[name] = {"x": sx, "y": sy}
+            point.update({"sx": sx, "sy": sy})
+            points[name] = point
+
+        cx, cy = self._body_center(points)
+        scale = max(self._body_scale(points, pose_result.get("bbox")), 1.0)
+        for point in points.values():
+            point["nx"] = (point["sx"] - cx) / scale
+            point["ny"] = (point["sy"] - cy) / scale
+
+        return {
+            "points": points,
+            "quality_score": self._quality_score(points),
+            "frame_index": pose_result.get("frame_index", 0),
+            "timestamp": pose_result.get("timestamp", 0.0),
+        }
+
+    def _detect_static(self, frame_data):
+        rules = [self._arms_cross, self._raise_hand, self._squat, self._point_left, self._point_right]
+        return [candidate for rule in rules for candidate in [rule(frame_data)] if candidate]
+
+    def _raise_hand(self, frame_data):
+        raised_hands = []
+        points = frame_data["points"]
+        for side in ("left", "right"):
+            wrist, shoulder, elbow = points.get(f"{side}_wrist"), points.get(f"{side}_shoulder"), points.get(f"{side}_elbow")
+            if not self._visible(wrist, shoulder, elbow):
+                continue
+            # 举手要求手腕高于肩部，同时肘部不能比手腕更高，避免异常点误判。
+            margin = shoulder["ny"] - wrist["ny"]
+            score = score_above(margin, RAISE_HAND_MARGIN_THRESHOLD, RAISE_HAND_MARGIN_SCORE_RANGE)
+            if elbow["ny"] > wrist["ny"] and score > 0:
+                raised_hands.append((side, score))
+
+        # 当前类别定义为“单手举手”，双手同时举起时交给 unknown 拒识，避免误触发单手指令。
+        if len(raised_hands) != 1:
+            return None
+        side, score = raised_hands[0]
+        return self._candidate("raise_hand", score, "static_rule", f"single_{side}_hand_above_shoulder")
+
+    def _arms_cross(self, frame_data):
+        p = frame_data["points"]
+        lw, rw, ls, rs = p.get("left_wrist"), p.get("right_wrist"), p.get("left_shoulder"), p.get("right_shoulder")
+        if not self._visible(lw, rw, ls, rs):
+            return None
+        avg_dist = (distance(lw, rs) + distance(rw, ls)) / 2.0
+        score = score_below(avg_dist, ARMS_CROSS_DISTANCE_THRESHOLD, ARMS_CROSS_DISTANCE_SCORE_RANGE)
+        return self._candidate("arms_cross", score, "static_rule", "wrists_near_opposite_shoulders") if score > 0 else None
+
+    def _point_left(self, frame_data):
+        return self._point_side(frame_data, "left")
+
+    def _point_right(self, frame_data):
+        return self._point_side(frame_data, "right")
+
+    def _point_side(self, frame_data, side):
+        p = frame_data["points"]
+        shoulder, elbow, wrist = p.get(f"{side}_shoulder"), p.get(f"{side}_elbow"), p.get(f"{side}_wrist")
+        if not self._visible(shoulder, elbow, wrist):
+            return None
+        arm_angle = angle_degrees(shoulder, elbow, wrist)
+        horizontal = wrist["nx"] - shoulder["nx"]
+        if side == "right":
+            horizontal = -horizontal
+        angle_score = score_above(arm_angle, POINT_ARM_ANGLE_THRESHOLD, POINT_ARM_ANGLE_SCORE_RANGE)
+        horizontal_score = score_above(horizontal, POINT_HORIZONTAL_THRESHOLD, POINT_HORIZONTAL_SCORE_RANGE)
+        score = min(angle_score, horizontal_score)
+        return self._candidate(f"point_{side}", score, "static_rule", "arm_extended_side") if score > 0 else None
+
+    def _squat(self, frame_data):
+        scores = []
+        p = frame_data["points"]
+        for side in ("left", "right"):
+            hip, knee, ankle = p.get(f"{side}_hip"), p.get(f"{side}_knee"), p.get(f"{side}_ankle")
+            if self._visible(hip, knee, ankle):
+                knee_angle = angle_degrees(hip, knee, ankle)
+                score = score_below(knee_angle, SQUAT_KNEE_ANGLE_THRESHOLD, SQUAT_KNEE_ANGLE_SCORE_RANGE)
+                if score > 0:
+                    scores.append(score)
+        return self._candidate("squat", sum(scores) / len(scores), "static_rule", "bent_knees") if scores else None
+
+    def _detect_wave(self):
+        if len(self.history) < 8:
+            return None
+        best_score = 0.0
+        for side in ("left", "right"):
+            xs, high_count = [], 0
+            for frame_data in list(self.history)[-WAVE_WINDOW_FRAMES:]:
+                p = frame_data["points"]
+                wrist, shoulder = p.get(f"{side}_wrist"), p.get(f"{side}_shoulder")
+                if not self._visible(wrist, shoulder):
+                    continue
+                xs.append(wrist["nx"] - shoulder["nx"])
+                high_count += int(wrist["ny"] < shoulder["ny"] + WAVE_HAND_HEIGHT_THRESHOLD)
+            if len(xs) < 8:
+                continue
+            amplitude = max(xs) - min(xs)
+            reversals = self._count_reversals(xs)
+            amp_score = score_above(amplitude, WAVE_AMPLITUDE_THRESHOLD, WAVE_AMPLITUDE_SCORE_RANGE)
+            rev_score = score_above(reversals, WAVE_REVERSAL_THRESHOLD, WAVE_REVERSAL_SCORE_RANGE)
+            high_score = high_count / len(xs)
+            best_score = max(best_score, min(amp_score, rev_score, high_score))
+        return self._candidate("wave", best_score, "temporal_rule", "wrist_horizontal_reversals") if best_score > 0 else None
+
+    def _fuse(self, candidates, frame_data):
+        valid = [c for c in candidates if c["confidence"] >= FINAL_CONFIDENCE_THRESHOLD]
+        if not valid:
+            return self._unknown("no_rule_matched", frame_data, frame_data["quality_score"])
+        labels = {candidate["label"] for candidate in valid}
+        # 左右手同时满足侧向伸直时，更像双手平举；它不是单手指向指令，需要拒识。
+        if "point_left" in labels and "point_right" in labels:
+            return self._unknown("conflicting_point_directions", frame_data, frame_data["quality_score"])
+        # 挥手单帧常像举手，所以 wave 达标时优先于 raise_hand。
+        priority = {"squat": 0, "arms_cross": 1, "wave": 2, "raise_hand": 3, "point_left": 4, "point_right": 4}
+        valid.sort(key=lambda item: (priority.get(item["label"], 99), -item["confidence"]))
+        return valid[0]
+
+    def _body_center(self, points):
+        lh, rh = points.get("left_hip"), points.get("right_hip")
+        if self._visible(lh, rh):
+            return (lh["sx"] + rh["sx"]) / 2.0, (lh["sy"] + rh["sy"]) / 2.0
+        ls, rs = points.get("left_shoulder"), points.get("right_shoulder")
+        if self._visible(ls, rs):
+            return (ls["sx"] + rs["sx"]) / 2.0, (ls["sy"] + rs["sy"]) / 2.0
+        return 0.0, 0.0
+
+    def _body_scale(self, points, bbox):
+        scales = []
+        ls, rs, lh, rh = points.get("left_shoulder"), points.get("right_shoulder"), points.get("left_hip"), points.get("right_hip")
+        if self._visible(ls, rs, lh, rh):
+            sc = ((ls["sx"] + rs["sx"]) / 2.0, (ls["sy"] + rs["sy"]) / 2.0)
+            hc = ((lh["sx"] + rh["sx"]) / 2.0, (lh["sy"] + rh["sy"]) / 2.0)
+            scales.append(math.hypot(sc[0] - hc[0], sc[1] - hc[1]))
+        if self._visible(ls, rs):
+            scales.append(math.hypot(ls["sx"] - rs["sx"], ls["sy"] - rs["sy"]) * 1.5)
+        if self._visible(lh, rh):
+            scales.append(math.hypot(lh["sx"] - rh["sx"], lh["sy"] - rh["sy"]) * 1.5)
+        if bbox:
+            scales.append(max(1.0, (bbox[3] - bbox[1]) * 0.15))
+        # Prefer torso length, then shoulder width, hip width, and bbox height.
+        return next((scale for scale in scales if math.isfinite(scale) and scale > 0), 1.0)
+
+    def _quality_score(self, points):
+        names = ["left_shoulder", "right_shoulder", "left_elbow", "right_elbow", "left_wrist", "right_wrist", "left_hip", "right_hip"]
+        values = [points[name]["visibility"] for name in names if name in points]
+        if not values:
+            return 0.0
+        visible_ratio = sum(v >= VISIBILITY_THRESHOLD for v in values) / len(names)
+        return clamp(0.5 * visible_ratio + 0.5 * (sum(values) / len(values)))
+
+    def _visible(self, *points):
+        return all(point is not None and point.get("visibility", 0.0) >= VISIBILITY_THRESHOLD for point in points)
+
+    def _count_reversals(self, values):
+        signs = []
+        for prev, cur in zip(values, values[1:]):
+            delta = cur - prev
+            if abs(delta) >= WAVE_DELTA_THRESHOLD:
+                signs.append(1 if delta > 0 else -1)
+        return sum(a != b for a, b in zip(signs, signs[1:]))
+
+    def _candidate(self, label, confidence, source, reason):
+        return {"label": label, "confidence": clamp(confidence), "source": source, "reason": reason}
+
+    def _unknown(self, reason, data, quality_score):
+        return {
+            "label": "unknown",
+            "confidence": 1.0 - clamp(quality_score),
+            "source": "unknown_rejector",
+            "reason": reason,
+            "raw_label": "unknown",
+            "stable_label": "unknown",
+            "quality_score": clamp(quality_score),
+            "frame_index": data.get("frame_index", 0),
+            "timestamp": data.get("timestamp", 0.0),
+            "track_id": data.get("track_id", 0),
+        }
