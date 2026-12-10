@@ -139,7 +139,7 @@ def test_video(
                 f"state={vision.target_tracker.state}, "
                 f"command=({velocity_command.vx:.3f}, "
                 f"{velocity_command.vy:.3f}, "
-                f"{velocity_command.wz:.3f}), "
+                f"{velocity_command.vyaw:.3f}), "
                 f"valid={velocity_command.valid}"
             )
 

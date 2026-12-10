@@ -18,5 +18,5 @@ class VelocityCommand:
 
     vx: float
     vy: float
-    wz: float
+    vyaw: float
     valid: bool

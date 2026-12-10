@@ -6,6 +6,7 @@ from dotenv import load_dotenv
 from robot_dog_vision.feature import FeatureExtractor, FeatureMemory
 from robot_dog_vision.follow_controller import (
     FollowController,
+    FollowSettings,
     RobotHardwareConfig,
     VelocityCommand,
     VelocityFeedback,
@@ -31,6 +32,8 @@ class RobotDogVision:
         mode: ControlMode = ControlMode.HUMAN_FOLLOW,
         device: str = "cuda",
         enable_reid: bool = True,
+        *,
+        follow_settings: FollowSettings | None = None,
     ) -> None:
         load_dotenv()
         yolo_pose_path = load_model_path("YOLO_POSE_PATH")
@@ -55,7 +58,7 @@ class RobotDogVision:
         )
 
         self.position_estimator = PositionEstimator(intrinsics=intrinsics)
-        self.follow_controller = FollowController(hardware=hardware)
+        self.follow_controller = FollowController(hardware=hardware, settings=follow_settings)
 
         self.mode = mode
 
