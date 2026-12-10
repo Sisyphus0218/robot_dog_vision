@@ -1,5 +1,3 @@
-"""基于人体关键点的姿势/动作识别。"""
-
 import math
 
 from .pose_stability import StaticHoldMixin
@@ -35,17 +33,9 @@ from .recognition_utils import (
 
 
 class PoseRecognizer(StaticHoldMixin):
-    """人体姿势/动作识别器。"""
-
+    
     def __init__(self, enable_static_hold=True):
-        """功能：初始化识别器和时序缓存。
 
-        输入：
-            enable_static_hold: 是否启用静态动作持续时间确认。
-
-        输出：
-            PoseRecognizer 实例。
-        """
         self.wave_states = {}
         self.smoothed_points = {}
         self.enable_static_hold = enable_static_hold
@@ -56,14 +46,7 @@ class PoseRecognizer(StaticHoldMixin):
         self.pending_static_confirmed = False
 
     def recognize(self, pose_result):
-        """功能：根据 MediaPipe 关键点输出姿势/动作类别。
-
-        输入：
-            pose_result: pose_estimator 输出的关键点检测结果。
-
-        输出：
-            dict，包含 label、confidence、source、quality_score、reason。
-        """
+        
         if not pose_result.get("has_pose"):
             self.wave_states.clear()
             return self._apply_static_hold(self._unknown("no_pose", pose_result, 0.0))
@@ -93,7 +76,6 @@ class PoseRecognizer(StaticHoldMixin):
             prev = self.smoothed_points.get(name)
             sx = point["x"] if prev is None else SMOOTHING_ALPHA * point["x"] + (1 - SMOOTHING_ALPHA) * prev["x"]
             sy = point["y"] if prev is None else SMOOTHING_ALPHA * point["y"] + (1 - SMOOTHING_ALPHA) * prev["y"]
-            # 先平滑再归一化，可以减少阈值附近的类别抖动。
             self.smoothed_points[name] = {"x": sx, "y": sy}
             point.update({"sx": sx, "sy": sy})
             points[name] = point
@@ -234,7 +216,6 @@ class PoseRecognizer(StaticHoldMixin):
                     result = self._candidate("wave", state["confidence"], "temporal_rule",
                                              f"{side}_raised_hand_out_and_back")
                 else:
-                    # A fast excursion cannot become valid merely by waiting afterwards.
                     state.update(start=now, anchor=x, extreme=x, direction=0)
         return result
 
@@ -243,10 +224,10 @@ class PoseRecognizer(StaticHoldMixin):
         if not valid:
             return self._unknown("no_rule_matched", frame_data, frame_data["quality_score"])
         labels = {candidate["label"] for candidate in valid}
-        # 左右手同时满足侧向伸直时，更像双手平举；它不是单手指向指令，需要拒识。
+        # 左右手同时满足侧向伸直时更像双手平举，不是单手指向指令，需要拒识
         if "point_left" in labels and "point_right" in labels:
             return self._unknown("conflicting_point_directions", frame_data, frame_data["quality_score"])
-        # 挥手单帧常像举手，所以 wave 达标时优先于 raise_hand。
+        # 挥手单帧常像举手，所以 wave 达标时优先于 raise_hand
         priority = {"squat": 0, "arms_cross": 1, "wave": 2, "raise_hand": 3, "point_left": 4, "point_right": 4}
         valid.sort(key=lambda item: (priority.get(item["label"], 99), -item["confidence"]))
         return valid[0]
