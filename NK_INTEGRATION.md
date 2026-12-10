@@ -1,210 +1,236 @@
-# NK 动作识别与 SDK 接入说明
+# NK 姿态识别、RGB-D 与 SDK 接入说明
 
-## 1. 本次完成范围
+本文按 `integration/pose-sdk-rgbd` 当前实现整理，包含合并上游 `a017c91` 后的 YOLO-Pose 链路及连续挥手规则。
 
-在上游 `91e61c0` 上接入实机测试过的动作规则，实现：
+## 1. 当前链路与模式
 
 ```text
-DB3 彩色帧 / RealSense 彩色流
-  → 上游 YOLO / 目标选择 / MediaPipe
-  → 目标人体 bbox + 原图像素关键点
-  → NK 动作判定、跨帧稳定、速度映射
-  → VelocityCommand
-  → 字典转换
-  → 原 SDK 桥接器限速、定时发送、超时停止
+DB3 / RealSense：彩色图、对齐深度、相机内参
+  → YOLO-Pose：人体 bbox 与 COCO 17 点
+  → OSNet 外观特征 + BotSort 跟踪
+  → 目标选择（可选注册身份匹配）
+  → ActionAdapter → NK 姿态识别、稳定判定、动作映射
+  → 按当前模式选择姿态速度或跟随速度
+  → VelocityCommand → SDK 字典 → 限速、定时发送、过期停车
 ```
 
-本次入口仅运行 POSE_RECOGNITION。跟随分支保留，但没有伪造实测速度、没有实现实机跟随闭环，也没有动作切换模式。
-彩色输入包装为 `RGBDFrame(depth_mm=None)`，足以执行姿态响应；后续跟随仍需对齐深度、相机标定/外参和真实速度反馈。
+YOLO-Pose 和 OSNet 均支持通过 `--device cpu` 或 `--device cuda` 选择设备；`robot.runner` 默认 CPU。CPU 模式仍执行模型推理，并非跳过特征提取。
 
-原 `/Projects/nk_pose` 和 `/Projects/nk_1009` 未修改；底层 SDK 不复制进此仓库、不修改协议。
+`RobotPosePipeline` 初始模式为 `POSE_RECOGNITION`；直接构造 `RobotDogVision` 的默认模式则是 `HUMAN_FOLLOW`。两种模式下都持续识别姿态：
 
-## 2. 实机基准与复用
+- 有效 `wave`：进入 `HUMAN_FOLLOW`。
+- 有效 `arms_cross`：退出跟随，进入 `POSE_RECOGNITION`。
+- 模式变化当帧重置跟随控制器，输出有效零速度。
+- 其余帧按当前模式选择速度，不叠加姿态速度与跟随速度。
 
-视觉基准：`Projects/tmp/nk_1009.zip`，内部根目录为 `nk_1009(1)`。
-SDK 桥接基准：`Projects/tmp/nk_1009_sdk_update_20261011.tar.gz`，其14个文件此前已核对与 `/Projects/nk_1009` 完全一致。
-底层 SDK：`Projects/tmp/python_sdk.zip`，包名 `yobotics_sdk_py`。
+跟随分支已接入，但不等于实机闭环已经验证。当前包装器没有传入真实速度反馈；缺少反馈时跟随控制器输出无效零速度。`--no-state-feedback` 只控制 SDK 状态订阅，不会生成跟随反馈。
 
-以下文件原样复制（逐字节一致）：
+## 2. 代码来源与职责
 
-| 新仓库文件 | 基准来源 |
+动作规则最初来自实机 ZIP `Projects/tmp/nk_1009.zip`（内部 `nk_1009(1)`）；SDK 桥接与退出逻辑基于 `nk_1009_sdk_update_20261011.tar.gz`。这些代码随后经过 scale、映射、挥手及 RGB-D 整合，不能再称为全部原样复制。底层供应商 SDK 不复制进本仓库，也没有在这里修改通信协议。
+
+下表路径除特别注明外相对 `src/robot_dog_vision/`：
+
+| 文件/目录 | 当前职责及整合内容 |
 |---|---|
-| `src/robot_dog_vision/pose/nk_actions/pose_recognizer.py` | ZIP 的 `pose_test/pose_recognizer.py` |
-| `src/robot_dog_vision/pose/nk_actions/pose_stability.py` | ZIP 的 `pose_test/pose_stability.py` |
-| `src/robot_dog_vision/pose/nk_actions/recognition_utils.py` | ZIP 的 `pose_test/recognition_utils.py` |
-| `src/robot_dog_vision/pose/nk_actions/pose_command_mapper.py` | ZIP 的 `pose_test/pose_command_mapper.py` |
-| `src/robot_dog_vision/robot/visualization.py` | ZIP 的 `pose_test/visualization.py` |
-| `src/robot_dog_vision/robot/robot_control.py` | SDK 增量包的 `pose_test/robot_control.py` |
-| `src/robot_dog_vision/robot/terminal_keys.py` | SDK 增量包的 `pose_test/terminal_keys.py` |
-| `src/robot_dog_vision/source/nk_color_source.py` | SDK 增量包的 `pose_test/frame_source.py` |
+| `robot_dog_vision.py` | 每帧检测跟踪、持续姿态识别、模式切换及速度选择；返回 bbox、pose、VelocityCommand |
+| `pose/action_adapter.py` | 原图关键点、目标 bbox、时间戳和 track ID 转为 NK 规则输入；返回统一速度类型 |
+| `pose/nk_actions/pose_recognizer.py` | 几何动作规则、scale 优先级、连续挥手判定、动作优先级 |
+| `pose/nk_actions/recognition_utils.py` | 可见性、动作、挥手、静态稳定阈值及几何函数 |
+| `pose/nk_actions/pose_stability.py` | 静态动作持续确认和短暂丢检容忍 |
+| `pose/nk_actions/pose_command_mapper.py` | 稳定动作到速度的映射 |
+| `pose/keypoints.py`、`pose/__init__.py` | 上游 COCO 关键点类型、构造函数及导出，不再导出 MediaPipe PoseEstimator |
+| `robot/pipeline.py` | 创建并复用视觉实例，将 RGB-D 数据和内参传入，整理结果与相机坐标位置 |
+| `robot/runner.py` | DB3/实时相机统一入口、SDK 模式、视频/日志输出及资源清理 |
+| `robot/robot_control.py` | 供应商 SDK 适配、限速、发送周期、超时、起立与蹲下退出 |
+| `robot/terminal_keys.py` | Linux 终端退出键处理 |
+| `robot/visualization.py` | NK 结果画面绘制 |
+| `source/nk_color_source.py` | DB3 与 RealSense RGB-D 数据读取、深度对齐及内参提供；名称保留 color，但不限于彩色 |
+| `registration.py`、`feature/`、`tracking/` | 上游图片注册、OSNet 特征、BotSort 跟踪与目标身份匹配 |
+| `__init__.py` | 延迟导入 register、RobotDogVision、ControlMode，减轻 CLI/离线单测导入依赖 |
+| 根目录 `run_robot.sh` | 设置源码路径，以实时相机为默认源启动 runner，使用当前 python 或 PYTHON_BIN |
+| 根目录 `pyproject.toml`、`uv.lock` | 新版依赖与锁文件，camera/db3 可选依赖；SDK 另行安装 |
+| `tests/test_action_integration.py` | 动作适配、稳定、速度接口及挥手轨迹回归测试 |
+| `tests/test_nk_robot_control.py` | SDK 控制逻辑回归测试 |
+| `tests/test_db3_rgbd.py` | DB3 RGB-D 数据相关离线测试 |
+| `tests/test_video.py` | 上游普通 RGB 视频测试入口，与 robot.runner 的输出格式不同 |
 
-保留135°指向角度阈值、0.45可见性门槛、0.55动作置信度、0.5秒静态确认和0.12秒短暂丢检容忍。
-保留实机映射：交叉前进0.20 m/s，举手后退0.20 m/s，左右指向平移0.15 m/s，挥手零速度。
-下蹲仍参与识别，但不映射运动；没有顺手删除检测规则或更改动作优先级。
-源码中旧的“下蹲对应前进”注释未更改，以保持原样复制，实际映射以字典为准。
-采用 SDK 包的相机实现，不混入本地另一份相机重试改动。
+实际 NK 动作识别位于 `pose/nk_actions/pose_recognizer.py`。上游合并还涉及模型下载、跟踪、feature 包及跟随控制等文件；上表是当前职责说明，不是精确的历史新增文件计数。
 
-## 3. 修改了哪些已有文件（6个）
+## 3. 关键点、尺度与动作规则
 
-### `src/robot_dog_vision/robot_dog_vision.py`
+### bbox、置信度与 scale
 
-- 新增 ActionAdapter 导入和 `enable_static_hold=True` 构造参数。
-- 创建一个跨帧复用的适配器。
-- 姿态分支将已有的 `target_bbox` 传入 `recognize_pose()`。
-- `recognize_pose()` 增加可选 `target_bbox` 参数，将 TODO 替换为适配器调用。
-- 传递目标 track ID，避免切换目标后继承另一人的已确认动作。
-- `process_frame()` 输入和三元组输出形式不变，跟随分支不变。
+适配器使用目标人体框 `[x1,y1,x2,y2]`。关键点坐标为原图像素坐标，YOLO-Pose 的每点 confidence 映射为 NK 输入的 visibility 字段。
 
-### `src/robot_dog_vision/__init__.py`
+普通几何规则先平滑关键点，再做身体中心平移和尺度归一化。scale 按以下优先级选第一个有效值：
 
-延迟导入 `register`、`RobotDogVision` 和 `ControlMode`，保留原导出名称。
-这样命令行帮助、动作单测和 SDK 工具无需先加载 YOLO/ReID 全部依赖。此改动不意味着运行完整视觉无需这些依赖。
+1. 肩部中点到髋部中点的躯干长度。
+2. 肩宽 × 1.5。
+3. 髋宽 × 1.5。
+4. bbox 高度 × 0.15。
+5. 无有效候选时使用 1.0。
 
-### `src/robot_dog_vision/pose/__init__.py`
+关键点需满足相应可见性要求，尺度需有限且大于零；实际归一化还将 scale 下限设为 1.0。
 
-延迟导入 `Keypoint2D`、`PoseEstimator`，保持导出接口，用于让动作规则单测不依赖 MediaPipe 导入。
+### 稳定与映射
 
-### `pyproject.toml`
+通用关键点可见性阈值 0.45，最低整体质量 0.35，动作融合置信度门槛 0.55；静态确认时间 0.3 秒，短暂丢检容忍 0.12 秒，指向角度门槛 135°。
 
-只新增可选依赖组 `camera = [pyrealsense2]`、`db3 = [rosbags>=0.11.0]`。
-没有覆盖原 Python、PyTorch、MediaPipe 版本要求和 cu126 软件源，没有直接混入旧 requirements。
-SDK 从供应商本地包另行安装。2026-12-10 已同步 uv.lock，并配置本仓库 `.venv`；后续使用 `uv sync --inexact --extra db3 --extra camera` 保留额外安装的供应商 SDK/LCM。具体激活和测试步骤见 [ENV_SETUP.md](ENV_SETUP.md)。
+融合优先级为 `squat → arms_cross → wave → raise_hand → point_left/point_right`；左右指向同时满足时拒识。以下是姿态模式的映射，单位为 m/s（wz 为 rad/s）：
 
-### `README.md`
+| 动作 | vx / vy / wz | 模式作用 |
+|---|---|---|
+| squat | +0.20 / 0 / 0 | 无 |
+| raise_hand | -0.20 / 0 / 0 | 无 |
+| point_left | 0 / +0.15 / 0 | 无 |
+| point_right | 0 / -0.15 / 0 | 无 |
+| arms_cross | 0 / 0 / 0，有效 | 返回姿态模式 |
+| wave | 0 / 0 / 0，有效 | 进入跟随模式 |
+| unknown | 0 / 0 / 0，无效 | 无 |
 
-增加本文档入口，保留上游安装与视频测试说明。
+### 连续挥手
 
-### `.gitignore`
+不再混用最近 45 帧动作历史。左右手各自维护连续轨迹：
 
-原先整个 `/tests` 被忽略。改为忽略其内容但允许新增的两个回归测试被版本管理，其余忽略规则保留。
+- 手腕和同侧肩部 confidence 均至少 0.60。
+- 手腕高于肩部至少 0.15 × scale，连续 0.15 秒后开始记录。
+- 完成两个方向相反的运动段，每段幅度至少 0.35 × scale，形成左→右→左或右→左→右。
+- 记录后的往返耗时要求 0.40～2.50 秒；超时重新开始运动段记录。
+- 低置信度、放下手、缺点、非递增时间戳、超过 0.12 秒的帧间隔或单帧相对位移超过 0.35 × scale，会清空该手轨迹。
+- 同一段连续有效举手成功后只触发一次；这段轨迹使用开始时的固定尺度及原始手腕相对肩部坐标，避免 scale 变化产生虚假运动。
 
-## 4. 其他新增文件
+该规则依赖有效处理帧之间的时间间隔；实时推理太慢或跳帧会导致重置。挥手准备期间仍可能先识别为 raise_hand 并输出对应姿态指令。
 
-| 文件 | 职责/与原版区别 |
-|---|---|
-| `pose/nk_actions/__init__.py` | 实机动作代码子包 |
-| `pose/action_adapter.py` | 关键点格式、bbox、时间转换，调用动作识别并返回 VelocityCommand |
-| `robot/__init__.py` | SDK 运行子包 |
-| `robot/pipeline.py` | 将 RobotDogVision 包装成旧 runner 所需的 process_frame 返回结构 |
-| `robot/runner.py` | 基于 SDK runner，换用新版视觉包装器、迁移导入路径，增加 device/image-dir 参数，绘制目标 bbox |
-| 根目录 `run_robot.sh` | 设置 src 路径并启动入口；默认机器人 off，显式 live 才控制实机 |
-| `tests/test_action_integration.py` | bbox/时间/稳定/目标切换/指令转换和限速测试 |
-| `tests/test_nk_robot_control.py` | 复用原 SDK 26项测试，调整包路径和包装器名称 |
-| 根目录 `NK_INTEGRATION.md` | 本文档 |
+### 跨帧状态
 
-表中 `pose/`、`robot/` 均相对 `src/robot_dog_vision/`。连同第2节原样复制的8个文件，共新增17个文件。
+视觉实例和动作识别器跨帧复用；不同的非空 track ID 会触发识别器重建。无姿态时仍调用识别器，但 SDK 的 `has_pose=False` 会立即使输出归零，不因静态识别的短暂容忍而继续移动。
 
-没有修改上游 YOLO、ReID、MediaPipe 估计器、位置估计器、跟随控制器、速度数据类型和模型下载器。
+## 4. RGB-D、注册与控制边界
 
-## 5. 数据与行为差异
+### 深度与标定
 
-### bbox 与置信度
+RealSense 同时开启彩色和深度流，使用 `rs.align(rs.stream.color)`，每帧执行对齐；深度转换为毫米，并读取对齐后的内参传入位置估计器。
 
-适配器使用上游目标框 `[x1,y1,x2,y2]`，不再使用实机旧代码的整图 bbox。
-关键点也使用原图像素坐标。归一化公式仍为原代码：身体中心平移后除以身体尺度，尺度取躯干长、1.5倍肩宽、1.5倍髋宽和0.15倍bbox高度的最大值。
-由于框来源变化，归一化数值可能改变；实机阈值先保持原样，需用样例评估。
+DB3 按时间匹配最近深度帧，默认最大时间差 20ms；结合录制中的内参及深度到彩色的外参重投影到彩色坐标。缺少深度或没有及时匹配时可以返回无深度；该读取器的标定解析和重投影有格式限制，包括当前要求零畸变系数，不能保证任意 DB3 都兼容。
 
-新版关键点 confidence 为 `min(visibility,presence)`，适配为旧字段 visibility，未假造原 visibility。
-新版裁剪图像的 IMAGE 模式与旧整图视频模式不完全相同，接入不保证逐帧动作与旧检测链路完全一致。
+深度到彩色对齐与相机到机器狗外参不同。前者已经实现；后者在 `robot/pipeline.py` 中仍采用单位旋转和零平移，尚未做实机安装标定。当前不是统一包装为 `depth_mm=None`。
 
-### 跨帧与失效
+### 注册与跟踪
 
-整个运行过程只创建一个 RobotDogVision，识别器跨帧复用；检测到不同的非空目标 track ID 时重建动作识别器，清除平滑、挥手历史和稳定状态。
-没有姿态时仍调用识别器，保留原丢检容忍逻辑。
-但 SDK 原有策略优先：`has_pose=False` 立即提交零速度，即便动作识别仍处在短暂容忍期间。
+runner 不传 `--image-dir` 时，不做注册身份匹配，选择最高置信度目标；**OSNet 特征提取和 BotSort 跟踪仍运行**，仍需 OSNet 模型与依赖。
 
-### 时钟与 SDK
+传 `--image-dir /人物照片目录` 后，启动时每张图选择最高置信度人体，裁剪并提取特征，建立注册记忆，启用目标身份匹配。照片应为同一个人且尽量单人；裁剪保存到输出目录的 `crops/`。无有效人体会报错。当前入口每次从照片重新注册，不提供实时按键注册或持久化特征加载参数。
 
-视觉使用帧时间戳，毫秒转秒供静态确认使用；SDK 使用读取帧之前记录的 `time.monotonic()` 判断读帧+推理总耗时，二者不混用。
-VelocityCommand 经 dataclasses.asdict 转成 SDK 接受的 vx/vy/wz/valid 字典。
-SDK 最终限速、符号调整、故障检查、启动站立、退出趴下都复用原逻辑。
-`--no-state-feedback` 关闭的是故障/状态超时检查，不会生成跟随所需的实测速度。
+### SDK 与时钟
 
-默认不注册目标、不启用 ReID，沿用上游最高置信度目标选择；传 `--image-dir` 注册后启用 ReID。
-保持上游构造行为，当前即便关闭 ReID 仍解析 OSNET_PATH、导入相关依赖，因此仍需完整环境和模型路径。
+视觉判定使用帧时间戳（毫秒转秒）；SDK 使用读帧前的 `time.monotonic()` 判断读取加推理是否过期，默认有效期 0.5 秒。DB3 回放不代表实机发送时序。
 
-## 6. 环境和启动方法
+`VelocityCommand` 经 `dataclasses.asdict` 转为 vx/vy/wz/valid 字典。live 启动使用 RecoveryStand、等待、RLWalk；`--stand-only` 可保持起立零速度。`--no-state-feedback` 关闭 SDK 状态订阅、等待及相关故障/状态超时检查，不补充视觉跟随所需反馈。
 
-从仓库根目录运行。使用新版仓库的 Python 3.12+ 环境；不要直接套用旧 MediaPipe 0.10.21 requirements。
-Jetson 的 ARM64/PyTorch/CUDA 组合尚未实机验证，需按实际 JetPack 配置；本次没有修改上游 CUDA 软件源。
+## 5. 环境与模型
 
-在兼容上游依赖的环境中：
+在仓库根目录运行，使用新版独立环境，要求 Python 3.12+。不要沿用旧 MediaPipe requirements。当前项目 PyTorch 源是 cu126；新机器尤其 Jetson 的 ARM64、JetPack 和 GPU 依赖需单独验证，服务器 .venv 不应直接复制过去。
+
+兼容当前依赖的平台可以执行：
 
 ```bash
-uv sync --extra db3 --extra camera
-uv run python scripts/download_checkpoints.py
+uv sync --inexact --extra db3 --extra camera
+source .venv/bin/activate
+python scripts/download_checkpoints.py
 ```
 
-`.env` 需要 `YOLO_PATH`、`OSNET_PATH`、`MEDIAPIPE_PATH`。也可使用已准备好的模型并设置这些变量。
-离线 DB3 不需要 camera extra；实时相机不需要 db3 extra。
-live 需要安装你提供的底层 SDK，例如解压 python_sdk.zip 后，在同一环境执行：
+当前模型为 YOLO26n-Pose 与 OSNet x0.5。`.env` 使用 `CHECKPOINTS_DIR`、`YOLO_POSE_PATH`、`OSNET_PATH`。
+
+底层 SDK 来自供应商 `python_sdk.zip`。本地已安装版本的发行名为 `yobotics-sdk-y20w` 1.1.1，Python 导入名为 `yobotics_sdk_py`。在目标环境安装供应商源码，并按其说明配置 LCM：
 
 ```bash
 python -m pip install /实际路径/python_sdk
+python -c "import yobotics_sdk_py, lcm; print(yobotics_sdk_py.__file__)"
 ```
 
-SDK 所需 LCM 运行库按该包 README 配置。dry-run 不建立 SDK/LCM 网络连接；视觉模型仍然正常运行。
+普通安装后不要求源码目录与项目并列；可编辑安装或 PYTHONPATH 引用则仍依赖源码位置。保留供应商原包供部署追溯。SDK/LCM 另行安装后，使用 `uv sync --inexact` 避免精确同步移除它们。
 
-### 无实机：DB3视觉回放
+dry-run 不导入实际 SDK 控制分支，也不联网，所以通过 dry-run 不能证明 SDK 安装及狗端通信正常。环境记录见 [UPSTREAM_ENV_SETUP.md](UPSTREAM_ENV_SETUP.md)；其中早期 smoke test 记录不代表当前全部验收范围。
 
-从实机 ZIP 解压 `nk_1009(1)/test_data/20261008_171351.db3`，不要使用此前报损坏的同名本地副本。
+## 6. 运行命令
+
+以下均为 Bash，在项目根目录激活 `.venv` 后执行。GPU 已配置时可将 `--device cpu` 替换为 `--device cuda`。
+
+### 完整 DB3 与 SDK dry-run
+
+有效样例为实机 ZIP 中 `nk_1009(1)/test_data/20261008_171351.db3`，本机已复制到 `inputs/20261008_171351.db3`。
 
 ```bash
-PYTHONPATH=src python -m robot_dog_vision.robot.runner \
-  --source db3 --input '/实际路径/20261008_171351.db3' \
-  --device cpu --robot off --save-keypoints --max-frames 100
+python -m robot_dog_vision.robot.runner \
+  --source db3 --input inputs/20261008_171351.db3 \
+  --device cpu --robot dry-run --stand-seconds 0 \
+  --max-frames 0 --save-keypoints \
+  --output-dir results/db3_test
 ```
 
-要验证 SDK 桥接但不连接机器狗：
+`--max-frames 0` 表示跑完整素材；仅视觉测试用 `--robot off`。DB3 禁止 `--robot live`。
+
+### RealSense 只观察或 dry-run
 
 ```bash
-PYTHONPATH=src python -m robot_dog_vision.robot.runner \
-  --source db3 --input '/实际路径/20261008_171351.db3' \
-  --device cpu --robot dry-run --max-vx 0.05 --max-vy 0.05 \
-  --stand-seconds 0 --no-video
+python -m robot_dog_vision.robot.runner \
+  --source camera --serial 实际相机序列号 \
+  --width 640 --height 480 --fps 30 \
+  --device cuda --robot off --display \
+  --output-dir results/camera_test
 ```
 
-DB3 快速回放时视觉时间按录制时间推进，SDK发送按本地时间推进，不代表实机时序。
-本机推理慢于默认0.5秒有效期时，SDK将指令标记过期；这是保留的有效期检查。
+只有一台相机可省略 serial；无桌面时去掉 display。验证控制桥接但不联网时，改为 `--robot dry-run --no-state-feedback`。需要指定注册人物时添加 `--image-dir /人物照片目录`。
 
-### 相机：只观察
+### RealSense 实际控制
 
-```bash
-bash run_robot.sh --serial 相机序列号 --device cuda --robot off --display
-```
-
-### 相机：实机姿态响应
+先准备匹配的狗端程序、SDK 和 LCM 地址。以下命令会实际发送起立与运动指令；此例沿用无状态回传方案及低速限幅：
 
 ```bash
-bash run_robot.sh --serial 相机序列号 --device cuda --robot live \
+export YOBOTICS_LCM_URL='udpm://239.255.76.67:7667?ttl=255'
+python -m robot_dog_vision.robot.runner \
+  --source camera --device cuda --robot live --no-state-feedback \
   --stand-seconds 10 --stand-down-seconds 10 \
-  --max-vx 0.05 --max-vy 0.05 --max-vyaw 0.10 --display --no-video
+  --max-vx 0.05 --max-vy 0.05 --max-vyaw 0.10 \
+  --display --output-dir results/camera_live
 ```
 
-如部署现场明确选择不订阅状态，可追加旧版的 `--no-state-feedback`。默认仍要求状态。
-`--image-dir /目标注册图片目录` 开启注册/ReID；不传则无需注册照片。
-shell 使用当前 `python`，也可 `PYTHON_BIN=/环境/bin/python bash run_robot.sh ...`。
-相机与 DB3 默认都保存视频；`--no-video` 才关闭。默认输出 `results/<DB3名称或实时会话时间>/`，包括 pose_result.mp4、predictions.jsonl 和可选 keypoints.jsonl。
-同名 DB3 默认目录会复用，重复实验建议显式传不同的 `--output-dir`。
-按2/q/Esc（窗口）或终端支持的退出键执行原 SDK 停止/趴下流程；Ctrl+C/SIGTERM 进入资源清理。
+LCM 地址必须与实际狗端一致。按终端 2/q 或显示窗口退出键请求 StandDown，维持零速度等待后退出；无状态回传时不确认实际姿态。Ctrl+C 清零退出，不等同于主动蹲下。避免遥控器同时发指令。
 
-## 7. 验证与限制
+也可用 `bash run_robot.sh ...`，该脚本预设 `--source camera`。默认机器人 off，只有显式 live 才控制实机。
 
-已在 CPU 环境通过：
+### 输出
 
-- 4项动作适配测试：人体bbox和秒时间转换、135°基准、静态确认/丢检容忍/目标变化、真实字典到SDK限速/无人体/过期停车、拒绝DB3 live。
-- 26项迁移的 SDK 回归测试：使用 fake SDK，不发送实际硬件指令；包括故障、超时、退出、相机初始化异常与清理顺序。
-- 实机ZIP样例全部509帧彩色图解码成功，估算约29.98 FPS。
+runner 默认保存 `pose_result.mp4`、`predictions.jsonl`；加 `--save-keypoints` 保存 `keypoints.jsonl`。`--no-video` 只关闭视频，不关闭识别日志。日志含动作、模式、相机坐标位置、速度和 SDK 输出快照。重复实验使用不同 output-dir，避免覆盖结果。
 
-复现：
+### 普通 RGB 视频
 
 ```bash
-PYTHONPATH=src python -m unittest discover -s tests -p test_action_integration.py
-# SDK回归测试需要python_sdk源码可导入，但使用fake对象，不联网。
-PYTHONPATH=src:/实际路径/python_sdk python -m unittest discover -s tests -p test_nk_robot_control.py
+python tests/test_video.py \
+  --video /实际路径/test.mp4 \
+  --image-dir /实际路径/人物照片目录 \
+  --output-dir results/rgb_video_test \
+  --device cpu --reid
 ```
 
-2026-12-10 已完成独立环境和三个模型配置，100帧 CPU 实际推理、30帧 CUDA/SDK dry-run、OSNet单次前向计算均通过；30项回归测试和依赖一致性检查通过。
-实际回放发现姿态分支仍传递已从 recognize_pose 签名删除的 velocity_feedback，已只移除此处的多余关键字，跟随分支保持原样。
-未验证相机、Jetson、实机动作或跟随闭环；环境测试通过不等于动作准确率已验证。
-完整环境路径、已生成结果与后续命令见 [ENV_SETUP.md](ENV_SETUP.md)。
+此入口仍先注册照片，甚至 `--no-reid` 也需要有效 image-dir。输出 `visualization.mp4`，主要绘制人体框、骨架、跟踪状态，终端打印速度；不提供 runner 同款动作/模式日志与 SDK dry-run。内部调用 RobotDogVision 会执行姿态逻辑，但缺少深度，不能验证真实三维跟随。其零速度反馈是离线测试构造值，不是真实机器狗反馈。
+
+## 7. 已验证与尚未验证
+
+2026-12-10 连续挥手修改后的验证记录：
+
+- 动作适配与挥手轨迹测试 7 项通过；SDK 控制回归测试 26 项通过。
+- 完整 DB3 CPU + SDK dry-run 处理 509 帧，视频解码及关键点记录均为 509 帧，SDK 模拟输出没有报错。
+- 结果目录为 `results/db3_wave_continuous_20261210`。对照 `results/db3_full_dryrun_20261210`，wave 输出帧数从 49 降为 0，错误进入跟随的次数从 1 降为 0。
+- 这次没有传 image-dir，因此验证了模型推理、特征提取、跟踪和动作链路，未验证照片注册指定人物的效果。
+
+上述是特定版本与样例的记录，不代表后续修改自动通过。复现离线测试：
+
+```bash
+python -B -m unittest discover -s tests -p test_action_integration.py
+python -B -m unittest discover -s tests -p test_nk_robot_control.py
+python -B -m unittest discover -s tests -p test_db3_rgbd.py
+```
+
+真实挥手召回率与“挥手进入→交叉退出”的完整实拍验证仍待补充；当前样例无误触发不代表所有动作准确。尚未完成新机器 Jetson 部署、实时相机性能、SDK 实机动作方向和真实跟随闭环验收。深度对齐已经存在，不应将它再列为尚未实现；相机到机器狗外参仍是假设值，速度反馈按当前约定暂不处理。
