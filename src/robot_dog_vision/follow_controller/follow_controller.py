@@ -44,7 +44,7 @@ class FollowSettings:
 
 
 class FollowController:
-    """camera-frame human position (mm) --> velocity command."""
+    """Convert camera-frame human position (mm) into a velocity command."""
 
     def __init__(
         self,
@@ -54,7 +54,7 @@ class FollowController:
         self.hardware = hardware
         self.settings = settings or FollowSettings()
 
-        # state
+        # Controller state.
         self.last_valid_timestamp_ms: float | None = None
         self.last_command = np.zeros(3, dtype=np.float64)
         self.last_human_position: np.ndarray | None = None
@@ -161,14 +161,14 @@ class FollowController:
                 -hardware.max_yaw_rate_radps,
                 hardware.max_yaw_rate_radps,
             )
-        )  # limit velocity
+        )  # Limit velocity.
         wz = float(
             np.clip(
                 clipped_wz,
                 last_wz - max_wz_change,
                 last_wz + max_wz_change,
             )
-        )  # limit acceleration
+        )  # Limit acceleration.
 
         # v_cmd = v_h - wz_cmd * J * p + K * (p - p_target)
 
@@ -233,7 +233,7 @@ class FollowController:
         dt: float,
     ) -> np.ndarray:
         """Estimate target world velocity, expressed in the current body frame."""
-        # Estimate velocity
+        # Estimate velocity.
         relative_velocity = (human_position[:2] - self.last_human_position[:2]) / dt
         rotation_velocity = velocity_feedback.wz * np.asarray(
             [-human_position[1], human_position[0]]
@@ -244,7 +244,7 @@ class FollowController:
             + rotation_velocity
         )
 
-        # Limit velocity
+        # Limit velocity.
         speed = float(np.linalg.norm(human_velocity))
         max_speed = self.settings.max_target_speed_mps
         if speed > max_speed:

@@ -7,7 +7,7 @@ import numpy as np
 
 from robot_dog_vision.follow_controller import RobotHardwareConfig
 from robot_dog_vision.registration import register
-from robot_dog_vision.reid import FeatureMemory
+from robot_dog_vision.feature import FeatureMemory
 from robot_dog_vision.robot_dog_vision import ControlMode, RobotDogVision
 from robot_dog_vision.source import RGBDFrame
 

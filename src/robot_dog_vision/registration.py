@@ -5,8 +5,8 @@ import numpy as np
 from dotenv import load_dotenv
 from ultralytics import YOLO
 
+from robot_dog_vision.feature import FeatureExtractor, FeatureMemory
 from robot_dog_vision.model_path import load_model_path
-from robot_dog_vision.reid import FeatureExtractor, FeatureMemory
 
 
 def register(
@@ -31,8 +31,8 @@ def register(
     load_dotenv()
 
     # ---------- Detect Target ----------
-    yolo_path = load_model_path("YOLO_PATH")
-    target_detector = YOLO(yolo_path)
+    yolo_pose_path = load_model_path("YOLO_POSE_PATH")
+    target_detector = YOLO(yolo_pose_path)
     predict_kwargs = {
         "source": str(image_dir),
         "classes": [0],  # Class 0 in COCO is person.
@@ -47,7 +47,7 @@ def register(
     crops_dir.mkdir(parents=True, exist_ok=True)
 
     crops: list[np.ndarray] = []
-    for result in results:  # results for all images, result for a single image
+    for result in results:  # Iterate over per-image detection results.
         if result.boxes is None or len(result.boxes) == 0:
             print(f"Skipped {Path(result.path).name}: No person detected.")
             continue
@@ -56,8 +56,8 @@ def register(
         target_index = int(result.boxes.conf.argmax())
         box = result.boxes.xyxy[target_index].cpu().numpy()
 
-        # Crop the detected person and save it to crops_dir
-        image = result.orig_img  # bgr
+        # Crop the detected person and save it to crops_dir.
+        image = result.orig_img  # BGR image.
         height, width = image.shape[:2]
 
         x1, y1, x2, y2 = np.rint(box).astype(int)
@@ -68,7 +68,7 @@ def register(
         if x2 <= x1 or y2 <= y1:
             continue
 
-        crop = image[y1:y2, x1:x2].copy()  # bgr
+        crop = image[y1:y2, x1:x2].copy()  # BGR crop.
 
         crop_path = crops_dir / Path(result.path).name
         if not cv2.imwrite(str(crop_path), crop):

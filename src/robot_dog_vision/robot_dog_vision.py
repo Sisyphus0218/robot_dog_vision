@@ -3,6 +3,7 @@ from enum import Enum
 import numpy as np
 from dotenv import load_dotenv
 
+from robot_dog_vision.feature import FeatureExtractor, FeatureMemory
 from robot_dog_vision.follow_controller import (
     FollowController,
     RobotHardwareConfig,
@@ -10,10 +11,9 @@ from robot_dog_vision.follow_controller import (
     VelocityFeedback,
 )
 from robot_dog_vision.model_path import load_model_path
-from robot_dog_vision.pose import Keypoint2D, PoseEstimator
+from robot_dog_vision.pose import Keypoint2D
 from robot_dog_vision.pose.action_adapter import ActionAdapter
 from robot_dog_vision.position import PositionEstimator
-from robot_dog_vision.reid import FeatureExtractor, FeatureMemory, TargetClassifier
 from robot_dog_vision.source import RGBDFrame
 from robot_dog_vision.tracking import PersonTracker, TargetTracker
 
@@ -35,9 +35,8 @@ class RobotDogVision:
         enable_static_hold: bool = True,
     ) -> None:
         load_dotenv()
-        yolo_path = load_model_path("YOLO_PATH")
+        yolo_pose_path = load_model_path("YOLO_POSE_PATH")
         osnet_path = load_model_path("OSNET_PATH")
-        mediapipe_path = load_model_path("MEDIAPIPE_PATH")
 
         feature_dim = target_feature_memory.feature_dim
         feature_extractor = FeatureExtractor(
@@ -45,31 +44,18 @@ class RobotDogVision:
             feature_dim=feature_dim,
             device=device,
         )
-        negative_feature_memory = FeatureMemory(
-            feature_dim=feature_dim,
-            short_term_capacity=100,
-            long_term_capacity=500,
-            device=device,
-        )
-        target_classifier = TargetClassifier(
-            feature_dim=feature_dim,
-            device=device,
-        )
 
         self.person_tracker = PersonTracker(
-            model_path=yolo_path,
+            detector_path=yolo_pose_path,
+            feature_extractor=feature_extractor,
             device=device,
         )
         self.target_tracker = TargetTracker(
-            feature_extractor=feature_extractor,
-            positive_feature_memory=target_feature_memory,
-            negative_feature_memory=negative_feature_memory,
-            target_classifier=target_classifier,
+            target_feature_memory=target_feature_memory,
             config=None,
             enable_reid=enable_reid,
         )
 
-        self.pose_estimator = PoseEstimator(model_path=mediapipe_path)
         self.position_estimator = PositionEstimator(intrinsics=intrinsics)
         self.follow_controller = FollowController(hardware=hardware)
 
@@ -81,19 +67,16 @@ class RobotDogVision:
         rgbd_frame: RGBDFrame,
         velocity_feedback: VelocityFeedback | None = None,
     ):
-        persons = self.person_tracker.track(rgbd_frame.color_bgr)  # list (empty if no people are tracked.)
-        target_bbox = self.target_tracker.track(  # BBox | None
-            rgbd_frame.color_bgr,
-            persons,
-            rgbd_frame.frame_index,
-        )
-        pose = self.pose_estimator.estimate(rgbd_frame.color_bgr, target_bbox)  # dict[str, Keypoint2D] | None
+        persons = self.person_tracker.track(rgbd_frame.color_bgr)
+        target = self.target_tracker.track(persons, rgbd_frame.frame_index)
+        bbox = target.bbox if target is not None else None
+        pose = target.pose if target is not None else None
 
         # Recognize gestures in both modes.
         pose_command = self.recognize_pose(
             rgbd_frame=rgbd_frame,
             pose=pose,
-            target_bbox=target_bbox,
+            target_bbox=bbox,
         )
         action = self.action_adapter.last_result
         label = action.get("stable_label", action.get("label", "unknown"))
@@ -121,7 +104,7 @@ class RobotDogVision:
         else:
             raise ValueError(f"Unknown control mode: {self.mode}")
 
-        return target_bbox, pose, velocity_command
+        return bbox, pose, velocity_command
 
     def follow_human(
         self,
@@ -144,8 +127,9 @@ class RobotDogVision:
         target_bbox=None,
     ) -> VelocityCommand:
         return self.action_adapter.update(
-            rgbd_frame, pose, target_bbox, self.target_tracker.target_track_id
+            rgbd_frame, pose, target_bbox, self.target_tracker.target_id
         )
 
     def close(self) -> None:
-        self.pose_estimator.close()
+        # The upstream YOLO-Pose pipeline has no MediaPipe resource to close.
+        pass

@@ -1,11 +1,3 @@
-__all__ = [
-    "Keypoint2D",
-    "PoseEstimator",
-]
+from .keypoints import COCO_POSE_KEYPOINT_NAMES, Keypoint2D, build_pose_keypoints
 
-
-def __getattr__(name):
-    if name in __all__:
-        from .pose_estimator import Keypoint2D, PoseEstimator
-        return {"Keypoint2D": Keypoint2D, "PoseEstimator": PoseEstimator}[name]
-    raise AttributeError(name)
+__all__ = ["COCO_POSE_KEYPOINT_NAMES", "Keypoint2D", "build_pose_keypoints"]

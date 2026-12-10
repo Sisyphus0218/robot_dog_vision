@@ -22,7 +22,7 @@ class ActionAdapter:
         has_pose = bool(pose) and bbox is not None
         self.last_input = {
             "has_pose": has_pose,
-            "keypoint_format": "mediapipe_33",
+            "keypoint_format": "coco_17",
             "keypoints": [
                 {"name": name, "x": float(point.position_2d.u),
                  "y": float(point.position_2d.v),

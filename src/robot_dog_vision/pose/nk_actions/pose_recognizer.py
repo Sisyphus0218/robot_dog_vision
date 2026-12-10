@@ -1,7 +1,5 @@
 """基于人体关键点的姿势/动作识别。"""
 
-from collections import deque
-
 import math
 
 from .pose_stability import StaticHoldMixin
@@ -9,7 +7,6 @@ from .recognition_utils import (
     ARMS_CROSS_DISTANCE_SCORE_RANGE,
     ARMS_CROSS_DISTANCE_THRESHOLD,
     FINAL_CONFIDENCE_THRESHOLD,
-    HISTORY_LENGTH,
     MIN_QUALITY_SCORE,
     POINT_ARM_ANGLE_SCORE_RANGE,
     POINT_ARM_ANGLE_THRESHOLD,
@@ -21,13 +18,14 @@ from .recognition_utils import (
     SQUAT_KNEE_ANGLE_SCORE_RANGE,
     SQUAT_KNEE_ANGLE_THRESHOLD,
     VISIBILITY_THRESHOLD,
-    WAVE_AMPLITUDE_SCORE_RANGE,
     WAVE_AMPLITUDE_THRESHOLD,
-    WAVE_DELTA_THRESHOLD,
     WAVE_HAND_HEIGHT_THRESHOLD,
-    WAVE_REVERSAL_SCORE_RANGE,
-    WAVE_REVERSAL_THRESHOLD,
-    WAVE_WINDOW_FRAMES,
+    WAVE_VISIBILITY_THRESHOLD,
+    WAVE_RAISE_SECONDS,
+    WAVE_MIN_SECONDS,
+    WAVE_MAX_SECONDS,
+    WAVE_MAX_GAP_SECONDS,
+    WAVE_MAX_STEP,
     angle_degrees,
     clamp,
     distance,
@@ -48,7 +46,7 @@ class PoseRecognizer(StaticHoldMixin):
         输出：
             PoseRecognizer 实例。
         """
-        self.history = deque(maxlen=HISTORY_LENGTH)
+        self.wave_states = {}
         self.smoothed_points = {}
         self.enable_static_hold = enable_static_hold
         self.pending_static_label = None
@@ -67,16 +65,17 @@ class PoseRecognizer(StaticHoldMixin):
             dict，包含 label、confidence、source、quality_score、reason。
         """
         if not pose_result.get("has_pose"):
+            self.wave_states.clear()
             return self._apply_static_hold(self._unknown("no_pose", pose_result, 0.0))
 
         frame_data = self._preprocess(pose_result)
-        self.history.append(frame_data)
         quality = frame_data["quality_score"]
         if quality < MIN_QUALITY_SCORE:
+            self.wave_states.clear()
             return self._apply_static_hold(self._unknown("low_keypoint_quality", pose_result, quality))
 
         candidates = self._detect_static(frame_data)
-        wave = self._detect_wave()
+        wave = self._detect_wave(frame_data)
         if wave:
             candidates.append(wave)
         raw_result = self._fuse(candidates, frame_data)
@@ -107,6 +106,7 @@ class PoseRecognizer(StaticHoldMixin):
 
         return {
             "points": points,
+            "scale": scale,
             "quality_score": self._quality_score(points),
             "frame_index": pose_result.get("frame_index", 0),
             "timestamp": pose_result.get("timestamp", 0.0),
@@ -176,28 +176,67 @@ class PoseRecognizer(StaticHoldMixin):
                     scores.append(score)
         return self._candidate("squat", sum(scores) / len(scores), "static_rule", "bent_knees") if scores else None
 
-    def _detect_wave(self):
-        if len(self.history) < 8:
-            return None
-        best_score = 0.0
+    def _detect_wave(self, frame_data):
+        """Confirm one raised-hand out-and-back movement; never bridge missing points."""
+        now = frame_data["timestamp"]
+        result = None
         for side in ("left", "right"):
-            xs, high_count = [], 0
-            for frame_data in list(self.history)[-WAVE_WINDOW_FRAMES:]:
-                p = frame_data["points"]
-                wrist, shoulder = p.get(f"{side}_wrist"), p.get(f"{side}_shoulder")
-                if not self._visible(wrist, shoulder):
-                    continue
-                xs.append(wrist["nx"] - shoulder["nx"])
-                high_count += int(wrist["ny"] < shoulder["ny"] + WAVE_HAND_HEIGHT_THRESHOLD)
-            if len(xs) < 8:
+            p = frame_data["points"]
+            wrist, shoulder = p.get(f"{side}_wrist"), p.get(f"{side}_shoulder")
+            if not all(point and point.get("visibility", 0) >= WAVE_VISIBILITY_THRESHOLD
+                       and all(math.isfinite(point[k]) for k in ("x", "y"))
+                       for point in (wrist, shoulder)):
+                self.wave_states.pop(side, None)
                 continue
-            amplitude = max(xs) - min(xs)
-            reversals = self._count_reversals(xs)
-            amp_score = score_above(amplitude, WAVE_AMPLITUDE_THRESHOLD, WAVE_AMPLITUDE_SCORE_RANGE)
-            rev_score = score_above(reversals, WAVE_REVERSAL_THRESHOLD, WAVE_REVERSAL_SCORE_RANGE)
-            high_score = high_count / len(xs)
-            best_score = max(best_score, min(amp_score, rev_score, high_score))
-        return self._candidate("wave", best_score, "temporal_rule", "wrist_horizontal_reversals") if best_score > 0 else None
+            state = self.wave_states.get(side)
+            # Freeze scale only for this short wave episode to avoid scale-induced motion.
+            scale = state["scale"] if state else frame_data["scale"]
+            x = (wrist["x"] - shoulder["x"]) / scale
+            y = (wrist["y"] - shoulder["y"]) / scale
+            if y > -WAVE_HAND_HEIGHT_THRESHOLD or not math.isfinite(now):
+                self.wave_states.pop(side, None)
+                continue
+            if state and (not 0 < now - state["last_time"] <= WAVE_MAX_GAP_SECONDS
+                          or math.hypot(x - state["x"], y - state["y"]) > WAVE_MAX_STEP):
+                self.wave_states.pop(side, None)
+                continue
+            confidence = min(wrist["visibility"], shoulder["visibility"])
+            if state is None:
+                self.wave_states[side] = dict(scale=scale, start=now, last_time=now,
+                    x=x, y=y, anchor=x, extreme=x, direction=0, armed=False,
+                    fired=False, confidence=confidence)
+                continue
+            state.update(last_time=now, x=x, y=y,
+                         confidence=min(state["confidence"], confidence))
+            if state["fired"]:
+                continue
+            if not state["armed"]:
+                state.update(anchor=x, extreme=x)
+                if now - state["start"] >= WAVE_RAISE_SECONDS:
+                    state.update(armed=True, start=now)
+                continue
+            elapsed = now - state["start"]
+            if elapsed > WAVE_MAX_SECONDS:
+                state.update(start=now, anchor=x, extreme=x, direction=0,
+                             confidence=confidence)
+                continue
+            if state["direction"] == 0:
+                delta = x - state["anchor"]
+                if abs(delta) >= WAVE_AMPLITUDE_THRESHOLD:
+                    state.update(direction=1 if delta > 0 else -1, extreme=x)
+                continue
+            direction = state["direction"]
+            if direction * (x - state["extreme"]) > 0:
+                state["extreme"] = x
+            elif direction * (state["extreme"] - x) >= WAVE_AMPLITUDE_THRESHOLD:
+                if elapsed >= WAVE_MIN_SECONDS:
+                    state["fired"] = True
+                    result = self._candidate("wave", state["confidence"], "temporal_rule",
+                                             f"{side}_raised_hand_out_and_back")
+                else:
+                    # A fast excursion cannot become valid merely by waiting afterwards.
+                    state.update(start=now, anchor=x, extreme=x, direction=0)
+        return result
 
     def _fuse(self, candidates, frame_data):
         valid = [c for c in candidates if c["confidence"] >= FINAL_CONFIDENCE_THRESHOLD]
@@ -247,14 +286,6 @@ class PoseRecognizer(StaticHoldMixin):
 
     def _visible(self, *points):
         return all(point is not None and point.get("visibility", 0.0) >= VISIBILITY_THRESHOLD for point in points)
-
-    def _count_reversals(self, values):
-        signs = []
-        for prev, cur in zip(values, values[1:]):
-            delta = cur - prev
-            if abs(delta) >= WAVE_DELTA_THRESHOLD:
-                signs.append(1 if delta > 0 else -1)
-        return sum(a != b for a, b in zip(signs, signs[1:]))
 
     def _candidate(self, label, confidence, source, reason):
         return {"label": label, "confidence": clamp(confidence), "source": source, "reason": reason}

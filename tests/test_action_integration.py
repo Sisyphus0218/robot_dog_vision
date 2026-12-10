@@ -83,5 +83,43 @@ class ActionTests(unittest.TestCase):
         self.assertIsNone(args.image_dir)
 
 
+class WaveTests(unittest.TestCase):
+    def run_path(self, xs, ys=None, visibility=None, gap_at=None):
+        from robot_dog_vision.pose.nk_actions.pose_recognizer import PoseRecognizer
+        recognizer = PoseRecognizer(enable_static_hold=False)
+        hits = []
+        for i, x in enumerate(xs):
+            y = ys[i] if ys else -.3
+            confidence = visibility[i] if visibility else .95
+            points = {
+                "left_shoulder": dict(x=200., y=200., visibility=.95),
+                "left_wrist": dict(x=200 + 200*x, y=200 + 200*y, visibility=confidence),
+            }
+            timestamp = i * .05 + (1 if gap_at is not None and i >= gap_at else 0)
+            result = recognizer._detect_wave(dict(points=points, scale=200., timestamp=timestamp))
+            if result:
+                hits.append(i)
+        return hits
+
+    def test_out_and_back_both_directions_and_one_shot(self):
+        path = [0]*5 + [.1, .2, .3, .4, .5, .4, .3, .2, .1, 0]
+        self.assertEqual(len(self.run_path(path + path)), 1)
+        self.assertEqual(len(self.run_path([-x for x in path])), 1)
+
+    def test_jitter_and_one_way_are_not_waves(self):
+        self.assertEqual(self.run_path([0, .05, -.05]*20), [])
+        self.assertEqual(self.run_path([0]*5 + [.1, .2, .3, .4, .5]*1), [])
+
+    def test_below_shoulder_low_confidence_loss_gap_and_jump(self):
+        path = [0]*5 + [.1, .2, .3, .4, .5, .4, .3, .2, .1, 0]
+        self.assertEqual(self.run_path(path, ys=[.1]*len(path)), [])
+        self.assertEqual(self.run_path(path, visibility=[.5]*len(path)), [])
+        visibility = [.95]*len(path)
+        visibility[10] = 0
+        self.assertEqual(self.run_path(path, visibility=visibility), [])
+        self.assertEqual(self.run_path(path, gap_at=10), [])
+        self.assertEqual(self.run_path([0]*5 + [.8, 0, .8, 0]*5), [])
+
+
 if __name__ == "__main__":
     unittest.main()
