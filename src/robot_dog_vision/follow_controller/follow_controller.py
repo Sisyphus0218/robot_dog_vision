@@ -6,7 +6,7 @@ from simple_pid import PID
 
 from robot_dog_vision.utils import Point3D
 
-from .robot_velocity import VelocityCommand, VelocityFeedback
+from .robot_velocity import VelocityCommand
 
 
 @dataclass(frozen=True)
@@ -93,7 +93,6 @@ class FollowController:
     def update(
         self,
         camera_space_human_position: Point3D | None,
-        velocity_feedback: VelocityFeedback | None,
         timestamp_ms: float,
     ) -> VelocityCommand:
         # Start up.

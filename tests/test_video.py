@@ -1,17 +1,12 @@
 import argparse
-import time
-from collections import deque
 from pathlib import Path
 
 import numpy as np
 
-from robot_dog_vision import (
-    RobotDogVision,
-    RobotHardwareConfig,
-    VelocityFeedback,
-    register,
-)
+from robot_dog_vision import RobotDogVision, register
+from robot_dog_vision.follow_controller import RobotHardwareConfig
 from robot_dog_vision.source import VideoFileSource
+from robot_dog_vision.utils import FPSMeter
 from robot_dog_vision.visualization import VisionVisualizer
 
 
@@ -56,8 +51,8 @@ def test_video(
     video_path: str | Path,
     image_dir: str | Path,
     output_dir: str | Path,
-    device: str = "cuda",
     enable_reid: bool = True,
+    device: str = "cuda",
 ) -> None:
     target_feature_memory = register(
         image_dir=image_dir,
@@ -95,8 +90,9 @@ def test_video(
         fps=source.fps,
     )
 
+    fps_meter = FPSMeter(window_size=30)
+
     processed_frames = 0
-    processing_times = deque(maxlen=30)
 
     try:
         source.open()
@@ -106,23 +102,10 @@ def test_video(
             if frame is None:
                 break
 
-            velocity_feedback = VelocityFeedback(
-                vx=0.0,
-                vy=0.0,
-                wz=0.0,
-                timestamp_ms=frame.timestamp_ms,
-                valid=True,
-            )
-
-            processing_start = time.perf_counter()
-            target_bbox, pose, velocity_command = vision.process_frame(
-                rgbd_frame=frame,
-                velocity_feedback=velocity_feedback,
-            )
-            processing_time = time.perf_counter() - processing_start
-            processing_times.append(processing_time)
-            average_processing_time = sum(processing_times) / len(processing_times)
-            processing_fps = 1.0 / average_processing_time
+            with fps_meter:
+                target_bbox, pose, velocity_command = vision.process_frame(
+                    rgbd_frame=frame
+                )
 
             visualizer.draw(
                 frame_bgr=frame.color_bgr,
@@ -134,8 +117,8 @@ def test_video(
 
             print(
                 f"frame={frame.frame_index}, "
-                f"fps={processing_fps:.2f}, "
-                f"latency={processing_time * 1000.0:.1f} ms, "
+                f"fps={fps_meter.fps:.2f}, "
+                f"latency={fps_meter.latency_ms:.1f} ms, "
                 f"state={vision.target_tracker.state}, "
                 f"command=({velocity_command.vx:.3f}, "
                 f"{velocity_command.vy:.3f}, "

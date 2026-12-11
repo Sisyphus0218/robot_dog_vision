@@ -9,7 +9,6 @@ from robot_dog_vision.follow_controller import (
     FollowSettings,
     RobotHardwareConfig,
     VelocityCommand,
-    VelocityFeedback,
 )
 from robot_dog_vision.model_path import load_model_path
 from robot_dog_vision.pose import Keypoint2D
@@ -32,7 +31,6 @@ class RobotDogVision:
         mode: ControlMode = ControlMode.HUMAN_FOLLOW,
         device: str = "cuda",
         enable_reid: bool = True,
-        *,
         follow_settings: FollowSettings | None = None,
     ) -> None:
         load_dotenv()
@@ -58,32 +56,23 @@ class RobotDogVision:
         )
 
         self.position_estimator = PositionEstimator(intrinsics=intrinsics)
-        self.follow_controller = FollowController(hardware=hardware, settings=follow_settings)
+        self.follow_controller = FollowController(
+            hardware=hardware,
+            settings=follow_settings,
+        )
 
         self.mode = mode
 
-    def process_frame(
-        self,
-        rgbd_frame: RGBDFrame,
-        velocity_feedback: VelocityFeedback | None = None,
-    ):
+    def process_frame(self, rgbd_frame: RGBDFrame):
         persons = self.person_tracker.track(rgbd_frame.color_bgr)
         target = self.target_tracker.track(persons, rgbd_frame.frame_index)
         bbox = target.bbox if target is not None else None
         pose = target.pose if target is not None else None
 
         if self.mode is ControlMode.HUMAN_FOLLOW:
-            velocity_command = self.follow_human(
-                rgbd_frame=rgbd_frame,
-                pose=pose,
-                velocity_feedback=velocity_feedback,
-            )
+            velocity_command = self.follow_human(rgbd_frame=rgbd_frame, pose=pose)
         elif self.mode is ControlMode.POSE_RECOGNITION:
-            velocity_command = self.recognize_pose(
-                rgbd_frame=rgbd_frame,
-                pose=pose,
-                velocity_feedback=velocity_feedback,
-            )
+            velocity_command = self.recognize_pose(rgbd_frame=rgbd_frame, pose=pose)
         else:
             raise ValueError(f"Unknown control mode: {self.mode}")
 
@@ -93,12 +82,10 @@ class RobotDogVision:
         self,
         rgbd_frame: RGBDFrame,
         pose: dict[str, Keypoint2D] | None,
-        velocity_feedback: VelocityFeedback | None,
     ) -> VelocityCommand:
         position = self.position_estimator.estimate(rgbd_frame.depth_mm, pose)
         velocity_command = self.follow_controller.update(
             position,
-            velocity_feedback,
             rgbd_frame.timestamp_ms,
         )
         return velocity_command
@@ -107,7 +94,6 @@ class RobotDogVision:
         self,
         rgbd_frame: RGBDFrame,
         pose: dict[str, Keypoint2D] | None,
-        velocity_feedback: VelocityFeedback | None,
     ) -> VelocityCommand:
         # TODO: Implement pose recognition logic here
         raise NotImplementedError("POSE_RECOGNITION mode is not implemented yet")
