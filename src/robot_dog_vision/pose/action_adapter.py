@@ -39,5 +39,5 @@ class ActionAdapter:
         self.last_result = self.recognizer.recognize(self.last_input)
         command = map_pose_to_velocity(self.last_result)
         return VelocityCommand(
-            vx=command["vx"], vy=command["vy"], wz=command["wz"], valid=command["valid"]
+            vx=command["vx"], vy=command["vy"], vyaw=command["vyaw"], valid=command["valid"]
         )

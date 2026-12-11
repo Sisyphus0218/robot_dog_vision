@@ -60,12 +60,12 @@ class ActionTests(unittest.TestCase):
     def test_sdk_dictionary_clipping_and_missing_pose(self):
         command = self.confirm()
         from robot_dog_vision.follow_controller import VelocityCommand
-        command = VelocityCommand(vx=.2, vy=0., wz=0., valid=True)
+        command = VelocityCommand(vx=.2, vy=0., vyaw=.2, valid=True)
         controller = RobotVelocityController(dry_run=True, limits=(.05, .05, .1))
         try:
             controller.update(asdict(command), frame_time=time.monotonic(), has_pose=True)
             controller._send_once()
-            self.assertEqual(controller.snapshot()["velocity"], [.05, 0., 0.])
+            self.assertEqual(controller.snapshot()["velocity"], [.05, 0., .1])
             controller.update(asdict(command), frame_time=time.monotonic(), has_pose=False)
             controller._send_once()
             self.assertEqual(controller.snapshot()["velocity"], [0., 0., 0.])

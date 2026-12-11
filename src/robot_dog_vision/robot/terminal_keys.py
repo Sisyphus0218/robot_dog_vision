@@ -3,9 +3,11 @@
 import os
 import select
 import sys
-import termios
 import threading
-import tty
+
+if os.name == "posix":
+    import termios
+    import tty
 
 
 class TerminalExitKeys:
@@ -18,6 +20,9 @@ class TerminalExitKeys:
         self._thread = None
 
     def __enter__(self):
+        if os.name != "posix":
+            print("Terminal keys unavailable on this platform; use display keys or Ctrl+C", flush=True)
+            return self
         try:
             fd = self.stream.fileno()
             if not os.isatty(fd):

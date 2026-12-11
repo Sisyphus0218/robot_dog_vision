@@ -16,7 +16,7 @@ def map_pose_to_velocity(pose_result):
     """功能：将稳定姿势类别转换为本模块的平面速度输出。
 
     输入：pose_result 为 PoseRecognizer 输出，包含姿势类别和置信度。
-    输出：包含 velocity_command、vx、vy、wz、valid 和 reason 的字典。
+    输出：包含 velocity_command、vx、vy、vyaw、valid 和 reason 的字典。
     """
     label = pose_result.get("stable_label", pose_result.get("label", "unknown"))
     confidence = float(pose_result.get("confidence", 0.0))
@@ -39,12 +39,12 @@ def map_pose_to_velocity(pose_result):
 
 
 def _command(velocity, valid, reason):
-    vx, vy, wz = [float(value) for value in velocity]
+    vx, vy, vyaw = [float(value) for value in velocity]
     return {
-        "velocity_command": [vx, vy, wz],
+        "velocity_command": [vx, vy, vyaw],
         "vx": vx,
         "vy": vy,
-        "wz": wz,
+        "vyaw": vyaw,
         "valid": bool(valid),
         "reason": reason,
         "source": "pose_test",

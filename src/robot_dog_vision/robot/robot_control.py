@@ -249,7 +249,7 @@ class RobotVelocityController:
             try:
                 values = (
                     float(command["vx"]), float(command["vy"]),
-                    float(command["wz"] if "wz" in command else command["vyaw"]),
+                    float(command["vyaw"]),
                 )
                 if not all(math.isfinite(x) for x in values):
                     raise ValueError("nonfinite velocity")

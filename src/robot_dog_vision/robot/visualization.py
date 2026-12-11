@@ -58,7 +58,7 @@ def draw_pose_result(frame, pose_result, result, command, processing_fps=0.0):
         "velocity=[{:+.2f}, {:+.2f}, {:+.2f}] valid={}".format(
             command.get("vx", 0.0),
             command.get("vy", 0.0),
-            command.get("wz", 0.0),
+            command.get("vyaw", 0.0),
             int(command.get("valid", False)),
         ),
     )

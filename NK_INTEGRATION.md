@@ -23,7 +23,7 @@ YOLO-Pose 和 OSNet 均支持通过 `--device cpu` 或 `--device cuda` 选择设
 - 模式变化当帧重置跟随控制器，输出有效零速度。
 - 其余帧按当前模式选择速度，不叠加姿态速度与跟随速度。
 
-跟随分支已接入，但不等于实机闭环已经验证。当前包装器没有传入真实速度反馈；缺少反馈时跟随控制器输出无效零速度。`--no-state-feedback` 只控制 SDK 状态订阅，不会生成跟随反馈。
+跟随分支已接入，但不等于实机闭环已经验证。当前 PID 根据目标三维位置和帧时间戳计算速度指令，不依赖机器狗真实速度反馈；未使用的速度反馈类型和参数已移除。`--no-state-feedback` 只控制 SDK 状态订阅。
 
 ## 2. 代码来源与职责
 
@@ -77,9 +77,9 @@ YOLO-Pose 和 OSNet 均支持通过 `--device cpu` 或 `--device cuda` 选择设
 
 通用关键点可见性阈值 0.45，最低整体质量 0.35，动作融合置信度门槛 0.55；静态确认时间 0.3 秒，短暂丢检容忍 0.12 秒，指向角度门槛 135°。
 
-融合优先级为 `squat → arms_cross → wave → raise_hand → point_left/point_right`；左右指向同时满足时拒识。以下是姿态模式的映射，单位为 m/s（wz 为 rad/s）：
+融合优先级为 `squat → arms_cross → wave → raise_hand → point_left/point_right`；左右指向同时满足时拒识。以下是姿态模式的映射，单位为 m/s（vyaw 为 rad/s）：
 
-| 动作 | vx / vy / wz | 模式作用 |
+| 动作 | vx / vy / vyaw | 模式作用 |
 |---|---|---|
 | squat | +0.20 / 0 / 0 | 无 |
 | raise_hand | -0.20 / 0 / 0 | 无 |
@@ -126,7 +126,7 @@ runner 不传 `--image-dir` 时，不做注册身份匹配，选择最高置信�
 
 视觉判定使用帧时间戳（毫秒转秒）；SDK 使用读帧前的 `time.monotonic()` 判断读取加推理是否过期，默认有效期 0.5 秒。DB3 回放不代表实机发送时序。
 
-`VelocityCommand` 经 `dataclasses.asdict` 转为 vx/vy/wz/valid 字典。live 启动使用 RecoveryStand、等待、RLWalk；`--stand-only` 可保持起立零速度。`--no-state-feedback` 关闭 SDK 状态订阅、等待及相关故障/状态超时检查，不补充视觉跟随所需反馈。
+`VelocityCommand` 经 `dataclasses.asdict` 转为 vx/vy/vyaw/valid 字典。live 启动使用 RecoveryStand、等待、RLWalk；`--stand-only` 可保持起立零速度。`--no-state-feedback` 关闭 SDK 状态订阅、等待及相关故障/状态超时检查，与视觉 PID 的目标位置计算独立。
 
 ## 5. 环境与模型
 
@@ -214,7 +214,7 @@ python tests/test_video.py \
   --device cpu --reid
 ```
 
-此入口仍先注册照片，甚至 `--no-reid` 也需要有效 image-dir。输出 `visualization.mp4`，主要绘制人体框、骨架、跟踪状态，终端打印速度；不提供 runner 同款动作/模式日志与 SDK dry-run。内部调用 RobotDogVision 会执行姿态逻辑，但缺少深度，不能验证真实三维跟随。其零速度反馈是离线测试构造值，不是真实机器狗反馈。
+此入口仍先注册照片，甚至 `--no-reid` 也需要有效 image-dir。输出 `visualization.mp4`，主要绘制人体框、骨架、跟踪状态，终端打印速度；不提供 runner 同款动作/模式日志与 SDK dry-run。内部调用 RobotDogVision 会执行姿态逻辑，但缺少深度，不能验证真实三维跟随。此入口不构造或传入机器狗速度反馈。
 
 ## 7. 已验证与尚未验证
 
@@ -233,4 +233,4 @@ python -B -m unittest discover -s tests -p test_nk_robot_control.py
 python -B -m unittest discover -s tests -p test_db3_rgbd.py
 ```
 
-真实挥手召回率与“挥手进入→交叉退出”的完整实拍验证仍待补充；当前样例无误触发不代表所有动作准确。尚未完成新机器 Jetson 部署、实时相机性能、SDK 实机动作方向和真实跟随闭环验收。深度对齐已经存在，不应将它再列为尚未实现；相机到机器狗外参仍是假设值，速度反馈按当前约定暂不处理。
+真实挥手召回率与“挥手进入→交叉退出”的完整实拍验证仍待补充；当前样例无误触发不代表所有动作准确。尚未完成新机器 Jetson 部署、实时相机性能、SDK 实机动作方向和真实跟随闭环验收。深度对齐已经存在，不应将它再列为尚未实现；相机到机器狗外参仍是假设值，当前 PID 不依赖机器狗速度反馈。

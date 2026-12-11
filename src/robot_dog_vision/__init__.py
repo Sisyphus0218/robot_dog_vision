@@ -2,7 +2,6 @@ from .follow_controller import (
     FollowSettings,
     RobotHardwareConfig,
     VelocityCommand,
-    VelocityFeedback,
 )
 from .source import FrameSource, RGBDFrame
 
@@ -14,7 +13,6 @@ __all__ = [
     "RobotDogVision",
     "RobotHardwareConfig",
     "VelocityCommand",
-    "VelocityFeedback",
     "register",
 ]
 

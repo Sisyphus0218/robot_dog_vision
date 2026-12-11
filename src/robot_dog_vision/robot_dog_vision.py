@@ -6,9 +6,9 @@ from dotenv import load_dotenv
 from robot_dog_vision.feature import FeatureExtractor, FeatureMemory
 from robot_dog_vision.follow_controller import (
     FollowController,
+    FollowSettings,
     RobotHardwareConfig,
     VelocityCommand,
-    VelocityFeedback,
 )
 from robot_dog_vision.model_path import load_model_path
 from robot_dog_vision.pose import Keypoint2D
@@ -33,6 +33,8 @@ class RobotDogVision:
         device: str = "cuda",
         enable_reid: bool = True,
         enable_static_hold: bool = True,
+        *,
+        follow_settings: FollowSettings | None = None,
     ) -> None:
         load_dotenv()
         yolo_pose_path = load_model_path("YOLO_POSE_PATH")
@@ -57,7 +59,7 @@ class RobotDogVision:
         )
 
         self.position_estimator = PositionEstimator(intrinsics=intrinsics)
-        self.follow_controller = FollowController(hardware=hardware)
+        self.follow_controller = FollowController(hardware=hardware, settings=follow_settings)
 
         self.mode = mode
         self.action_adapter = ActionAdapter(enable_static_hold=enable_static_hold)
@@ -65,7 +67,6 @@ class RobotDogVision:
     def process_frame(
         self,
         rgbd_frame: RGBDFrame,
-        velocity_feedback: VelocityFeedback | None = None,
     ):
         persons = self.person_tracker.track(rgbd_frame.color_bgr)
         target = self.target_tracker.track(persons, rgbd_frame.frame_index)
@@ -91,13 +92,12 @@ class RobotDogVision:
         if self.mode is not previous_mode:
             self.follow_controller.reset()
             velocity_command = VelocityCommand(
-                vx=0.0, vy=0.0, wz=0.0, valid=True
+                vx=0.0, vy=0.0, vyaw=0.0, valid=True
             )
         elif self.mode is ControlMode.HUMAN_FOLLOW:
             velocity_command = self.follow_human(
                 rgbd_frame=rgbd_frame,
                 pose=pose,
-                velocity_feedback=velocity_feedback,
             )
         elif self.mode is ControlMode.POSE_RECOGNITION:
             velocity_command = pose_command
@@ -110,12 +110,10 @@ class RobotDogVision:
         self,
         rgbd_frame: RGBDFrame,
         pose: dict[str, Keypoint2D] | None,
-        velocity_feedback: VelocityFeedback | None,
     ) -> VelocityCommand:
         position = self.position_estimator.estimate(rgbd_frame.depth_mm, pose)
         velocity_command = self.follow_controller.update(
             position,
-            velocity_feedback,
             rgbd_frame.timestamp_ms,
         )
         return velocity_command

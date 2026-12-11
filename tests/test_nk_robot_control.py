@@ -20,8 +20,8 @@ from robot_dog_vision.robot.robot_control import RobotVelocityController, StandD
 from robot_dog_vision.robot import runner
 
 
-def command(vx=0.2, vy=0.0, wz=0.0, valid=True):
-    return {"vx": vx, "vy": vy, "wz": wz, "valid": valid}
+def command(vx=0.2, vy=0.0, vyaw=0.0, valid=True):
+    return {"vx": vx, "vy": vy, "vyaw": vyaw, "valid": valid}
 
 
 class FakeSport:
@@ -242,7 +242,7 @@ class RobotControlTest(unittest.TestCase):
         controller.start()
         for value, has_pose in (
             (command(valid=False), True), (command(), False),
-            (command(vx=float("nan")), True), (command(wz=float("inf")), True),
+            (command(vx=float("nan")), True), (command(vyaw=float("inf")), True),
             ({"valid": True}, True), (command(vy=None), True),
         ):
             controller.update(command(), frame_time=time.monotonic())

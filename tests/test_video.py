@@ -8,7 +8,6 @@ import numpy as np
 from robot_dog_vision import (
     RobotDogVision,
     RobotHardwareConfig,
-    VelocityFeedback,
     register,
 )
 from robot_dog_vision.source import VideoFileSource
@@ -106,18 +105,9 @@ def test_video(
             if frame is None:
                 break
 
-            velocity_feedback = VelocityFeedback(
-                vx=0.0,
-                vy=0.0,
-                wz=0.0,
-                timestamp_ms=frame.timestamp_ms,
-                valid=True,
-            )
-
             processing_start = time.perf_counter()
             target_bbox, pose, velocity_command = vision.process_frame(
                 rgbd_frame=frame,
-                velocity_feedback=velocity_feedback,
             )
             processing_time = time.perf_counter() - processing_start
             processing_times.append(processing_time)
@@ -139,7 +129,7 @@ def test_video(
                 f"state={vision.target_tracker.state}, "
                 f"command=({velocity_command.vx:.3f}, "
                 f"{velocity_command.vy:.3f}, "
-                f"{velocity_command.wz:.3f}), "
+                f"{velocity_command.vyaw:.3f}), "
                 f"valid={velocity_command.valid}"
             )
 
