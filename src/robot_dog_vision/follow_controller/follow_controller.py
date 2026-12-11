@@ -78,7 +78,7 @@ class FollowController:
 
         # Controller state.
         self.last_update_timestamp_ms: float | None = None
-        self.last_valid_timestamp_ms: float | None = None  # target is visible
+        self.last_valid_timestamp_ms: float | None = None  # available target position
         self.target_missing = False
         self.last_command = np.zeros(3, dtype=np.float64)
 
