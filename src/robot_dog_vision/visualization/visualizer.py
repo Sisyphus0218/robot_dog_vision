@@ -5,8 +5,11 @@ from pathlib import Path
 import cv2
 import numpy as np
 
+from robot_dog_vision.follow_controller import VelocityCommand
 from robot_dog_vision.pose import Keypoint2D
-from robot_dog_vision.utils import BBox
+from robot_dog_vision.utils import BBox, Point3D
+
+SIDEBAR_WIDTH = 330
 
 POSE_CONNECTIONS = (
     ("left_ear", "left_eye"),
@@ -55,7 +58,17 @@ class VisionVisualizer:
         target_bbox: BBox | None,
         pose: dict[str, Keypoint2D] | None,
         tracking_state: str | None = None,
+        *,
+        mode: str | None = None,
+        target_position: Point3D | None = None,
+        action_result: dict | None = None,
+        velocity_command: VelocityCommand | None = None,
     ) -> np.ndarray:
+        """Draw geometry at source resolution and append a fixed-width status sidebar.
+
+        The returned image is SIDEBAR_WIDTH pixels wider than the input, with
+        the same height. show() and save() use this combined image.
+        """
         if frame_bgr.ndim != 3 or frame_bgr.shape[2] != 3:
             raise ValueError("frame_bgr must have shape (height, width, 3)")
 
@@ -68,34 +81,145 @@ class VisionVisualizer:
                 (0, 255, 0),
                 3,
             )
-            cv2.putText(
-                frame,
-                "TARGET",
-                (target_bbox.x1, max(25, target_bbox.y1 - 10)),
-                cv2.FONT_HERSHEY_SIMPLEX,
-                0.8,
-                (0, 255, 0),
-                2,
-                cv2.LINE_AA,
-            )
 
         if pose is not None:
             self._draw_pose(frame, pose)
 
-        if tracking_state is not None:
-            cv2.putText(
-                frame,
-                f"State: {tracking_state}",
-                (20, 35),
-                cv2.FONT_HERSHEY_SIMPLEX,
-                0.8,
-                (0, 255, 255),
-                2,
-                cv2.LINE_AA,
+        sidebar = np.full((frame.shape[0], SIDEBAR_WIDTH, 3), 22, dtype=frame.dtype)
+        self._draw_status(
+            sidebar,
+            tracking_state,
+            mode,
+            target_position,
+            action_result,
+            velocity_command,
+        )
+
+        # Keep every source pixel and all geometry in their original coordinates.
+        combined = np.concatenate((frame, sidebar), axis=1)
+        self.current_frame = combined
+        return combined
+
+    def _draw_status(
+        self,
+        frame: np.ndarray,
+        tracking_state: str | None,
+        mode: str | None,
+        target_position: Point3D | None,
+        action_result: dict | None,
+        velocity_command: VelocityCommand | None,
+    ) -> None:
+        """Use fixed rows for mode details and commands in both control modes."""
+        if all(
+            value is None
+            for value in (
+                tracking_state,
+                mode,
+                target_position,
+                action_result,
+                velocity_command,
+            )
+        ):
+            return
+        mode_names = {
+            "human_follow": "Human follow",
+            "pose_recognition": "Pose recognition",
+        }
+        lines = [
+            f"Mode: {mode_names.get(mode, mode or 'N/A')}",
+            f"Tracking: {tracking_state or 'N/A'}",
+            "",
+        ]
+        if mode == "pose_recognition" or (mode is None and action_result is not None):
+            labels = {
+                "unknown": "Unknown",
+                "raise_hand": "Raise hand",
+                "arms_cross": "Arms crossed",
+                "point_left": "Point left",
+                "point_right": "Point right",
+                "squat": "Squat",
+                "wave": "Wave",
+            }
+            result = action_result or {}
+            label = result.get("stable_label", result.get("label", "unknown"))
+            score = (
+                f"{result.get('confidence', 0.0):.2f}" if label != "unknown" else "N/A"
+            )
+            raw_label = result.get("raw_label", "unknown")
+            candidate = (
+                labels.get(raw_label, raw_label)
+                if raw_label != "unknown" and raw_label != label
+                else "--"
+            )
+            detail = ""
+            if result.get("reason") == "pending_static_action":
+                detail = (
+                    f"Hold: {result.get('pending_seconds', 0.0):.2f}/"
+                    f"{result.get('required_hold_seconds', 0.3):.2f} s"
+                )
+            elif result.get("reason") == "stable_static_gap_tolerance":
+                detail = "Holding last action briefly"
+            lines.extend(
+                [
+                    f"Action: {labels.get(label, label)}",
+                    f"Score: {score}",
+                    f"Candidate: {candidate}",
+                    detail,
+                ]
+            )
+        else:
+            lines.append("Position [camera, m]")
+            if target_position is None:
+                lines.extend(["N/A", "", ""])
+            else:
+                lines.extend(
+                    [
+                        f"x: {target_position.x / 1000.0:+.2f}",
+                        f"y: {target_position.y / 1000.0:+.2f}",
+                        f"z: {target_position.z / 1000.0:+.2f}",
+                    ]
+                )
+        lines.extend(["", "Command"])
+        if velocity_command is None:
+            lines.extend(["vx: N/A  vy: N/A", "vyaw: N/A", "Status: N/A"])
+        else:
+            lines.extend(
+                [
+                    f"vx: {velocity_command.vx:+.2f}  vy: {velocity_command.vy:+.2f} m/s",
+                    f"vyaw: {velocity_command.vyaw:+.2f} rad/s",
+                    f"Status: {'Valid' if velocity_command.valid else 'Invalid'}",
+                ]
             )
 
-        self.current_frame = frame
-        return frame
+        font = cv2.FONT_HERSHEY_SIMPLEX
+        padding = 10
+        margin = min(10, frame.shape[1] // 20, frame.shape[0] // 20)
+        panel_width = min(310, frame.shape[1] - 2 * margin)
+        panel_height = min(282, frame.shape[0] - 2 * margin)
+        line_height = panel_height / len(lines)
+        scale = min(0.48, line_height / 44)
+        text_width = max(cv2.getTextSize(line, font, scale, 1)[0][0] for line in lines)
+        scale *= min(1.0, max(1, panel_width - 2 * padding) / max(1, text_width))
+        x = frame.shape[1] - panel_width - margin
+        cv2.rectangle(
+            frame,
+            (x, margin),
+            (x + panel_width, margin + panel_height),
+            (30, 30, 30),
+            -1,
+        )
+        for index, line in enumerate(lines):
+            color = (180, 210, 255) if index in (0, 8) else (245, 245, 245)
+            cv2.putText(
+                frame,
+                line,
+                (x + padding, int(margin + (index + 0.75) * line_height)),
+                font,
+                scale,
+                color,
+                1,
+                cv2.LINE_AA,
+            )
 
     def _draw_pose(
         self,

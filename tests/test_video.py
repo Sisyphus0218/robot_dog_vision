@@ -3,7 +3,7 @@ from pathlib import Path
 
 import numpy as np
 
-from robot_dog_vision import RobotDogVision, register
+from robot_dog_vision import ControlMode, RobotDogVision, register
 from robot_dog_vision.follow_controller import RobotHardwareConfig
 from robot_dog_vision.source import VideoFileSource
 from robot_dog_vision.utils import FPSMeter
@@ -33,16 +33,22 @@ def parse_args():
         help="Directory used to save registration and visualization results.",
     )
     parser.add_argument(
-        "--device",
-        type=str,
-        default="cuda",
-        help="Inference device.",
+        "--mode",
+        choices=("human_follow", "pose_recognition"),
+        default="human_follow",
+        help="Control mode.",
     )
     parser.add_argument(
         "--reid",
         action=argparse.BooleanOptionalAction,
         default=True,
         help="Enable or disable person ReID.",
+    )
+    parser.add_argument(
+        "--device",
+        type=str,
+        default="cuda",
+        help="Inference device.",
     )
     return parser.parse_args()
 
@@ -51,6 +57,7 @@ def test_video(
     video_path: str | Path,
     image_dir: str | Path,
     output_dir: str | Path,
+    mode: ControlMode = ControlMode.HUMAN_FOLLOW,
     enable_reid: bool = True,
     device: str = "cuda",
 ) -> None:
@@ -83,6 +90,7 @@ def test_video(
         intrinsics=source.intrinsics,
         device=device,
         enable_reid=enable_reid,
+        mode=mode,
     )
 
     visualizer = VisionVisualizer(
@@ -103,15 +111,22 @@ def test_video(
                 break
 
             with fps_meter:
-                target_bbox, pose, velocity_command = vision.process_frame(
-                    rgbd_frame=frame
-                )
+                velocity_command = vision.process_frame(rgbd_frame=frame)
 
+            target = vision.target
             visualizer.draw(
                 frame_bgr=frame.color_bgr,
-                target_bbox=target_bbox,
-                pose=pose,
+                target_bbox=target.bbox if target is not None else None,
+                pose=target.pose if target is not None else None,
                 tracking_state=vision.target_tracker.state,
+                mode=vision.mode.value,
+                target_position=vision.target_position,
+                action_result=(
+                    vision.action_adapter.last_result
+                    if mode is ControlMode.POSE_RECOGNITION
+                    else None
+                ),
+                velocity_command=velocity_command,
             )
             visualizer.save()
 
@@ -145,5 +160,6 @@ if __name__ == "__main__":
         output_dir=args.output_dir,
         device=args.device,
         enable_reid=args.reid,
+        mode=ControlMode(args.mode),
     )
     print("Video RobotDogVision test passed.")

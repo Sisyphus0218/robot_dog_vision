@@ -11,10 +11,11 @@ from robot_dog_vision.follow_controller import (
     VelocityCommand,
 )
 from robot_dog_vision.model_path import load_model_path
-from robot_dog_vision.pose import Keypoint2D
+from robot_dog_vision.pose.action_adapter import ActionAdapter
 from robot_dog_vision.position import PositionEstimator
 from robot_dog_vision.source import RGBDFrame
-from robot_dog_vision.tracking import PersonTracker, TargetTracker
+from robot_dog_vision.tracking import PersonTracker, TargetTracker, TrackedPerson
+from robot_dog_vision.utils import Point3D
 
 
 class ControlMode(Enum):
@@ -25,25 +26,24 @@ class ControlMode(Enum):
 class RobotDogVision:
     def __init__(
         self,
+        *,
         target_feature_memory: FeatureMemory,
         hardware: RobotHardwareConfig,
         intrinsics: np.ndarray | None = None,
-        mode: ControlMode = ControlMode.HUMAN_FOLLOW,
-        device: str = "cuda",
         enable_reid: bool = True,
+        mode: ControlMode = ControlMode.HUMAN_FOLLOW,
         follow_settings: FollowSettings | None = None,
+        device: str = "cuda",
     ) -> None:
         load_dotenv()
         yolo_pose_path = load_model_path("YOLO_POSE_PATH")
         osnet_path = load_model_path("OSNET_PATH")
 
-        feature_dim = target_feature_memory.feature_dim
         feature_extractor = FeatureExtractor(
             model_path=osnet_path,
-            feature_dim=feature_dim,
+            feature_dim=target_feature_memory.feature_dim,
             device=device,
         )
-
         self.person_tracker = PersonTracker(
             detector_path=yolo_pose_path,
             feature_extractor=feature_extractor,
@@ -54,46 +54,72 @@ class RobotDogVision:
             config=None,
             enable_reid=enable_reid,
         )
-
         self.position_estimator = PositionEstimator(intrinsics=intrinsics)
         self.follow_controller = FollowController(
             hardware=hardware,
             settings=follow_settings,
         )
+        self.action_adapter = ActionAdapter()
 
         self.mode = mode
+        self.device = device
+        self.target: TrackedPerson | None = None
+        self.target_position: Point3D | None = None  # camera space, mm
 
-    def process_frame(self, rgbd_frame: RGBDFrame):
+    def process_frame(self, rgbd_frame: RGBDFrame) -> VelocityCommand:
+        self.target = None
+        self.target_position = None
+
         persons = self.person_tracker.track(rgbd_frame.color_bgr)
-        target = self.target_tracker.track(persons, rgbd_frame.frame_index)
-        bbox = target.bbox if target is not None else None
-        pose = target.pose if target is not None else None
+        self.target = self.target_tracker.track(persons, rgbd_frame.frame_index)
 
         if self.mode is ControlMode.HUMAN_FOLLOW:
-            velocity_command = self.follow_human(rgbd_frame=rgbd_frame, pose=pose)
+            velocity_command = self.follow_human(
+                rgbd_frame=rgbd_frame,
+                target=self.target,
+            )
         elif self.mode is ControlMode.POSE_RECOGNITION:
-            velocity_command = self.recognize_pose(rgbd_frame=rgbd_frame, pose=pose)
+            velocity_command = self.recognize_pose(
+                rgbd_frame=rgbd_frame,
+                target=self.target,
+            )
         else:
             raise ValueError(f"Unknown control mode: {self.mode}")
 
-        return bbox, pose, velocity_command
+        return velocity_command
 
     def follow_human(
         self,
         rgbd_frame: RGBDFrame,
-        pose: dict[str, Keypoint2D] | None,
+        target: TrackedPerson | None,
     ) -> VelocityCommand:
-        position = self.position_estimator.estimate(rgbd_frame.depth_mm, pose)
+        pose = target.pose if target is not None else None
+
+        self.target_position = self.position_estimator.estimate(
+            rgbd_frame.depth_mm,
+            pose,
+        )
         velocity_command = self.follow_controller.update(
-            position,
+            self.target_position,
             rgbd_frame.timestamp_ms,
         )
+
         return velocity_command
 
     def recognize_pose(
         self,
         rgbd_frame: RGBDFrame,
-        pose: dict[str, Keypoint2D] | None,
+        target: TrackedPerson | None,
     ) -> VelocityCommand:
-        # TODO: Implement pose recognition logic here
-        raise NotImplementedError("POSE_RECOGNITION mode is not implemented yet")
+        pose = target.pose if target is not None else None
+        bbox = target.bbox if target is not None else None
+        track_id = target.id if target is not None else None
+
+        velocity_command = self.action_adapter.update(
+            frame=rgbd_frame,
+            pose=pose,
+            bbox=bbox,
+            track_id=track_id,
+        )
+
+        return velocity_command

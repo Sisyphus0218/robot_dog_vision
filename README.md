@@ -52,27 +52,18 @@ uv run python scripts/download_checkpoints.py --checkpoints_dir checkpoints/cust
 
 ### Video File
 
-Run the vision pipeline on a color video:
+Person following:
 
-```powershell
-uv run python tests/test_video.py `
-  --video "PATH_TO_VIDEO" `
-  --image-dir "PATH_TO_TARGET_IMAGES" `
-  --output-dir "PATH_TO_RESULTS" `
-  --device cpu `
-  --reid
+```Shell
+uv run python tests/test_video.py --video "PATH_TO_VIDEO" --image-dir "PATH_TO_TARGET_IMAGES" --output-dir "PATH_TO_RESULTS" --mode human_follow
 ```
 
-To run without ReID:
+Gesture recognition:
 
-```powershell
-uv run python tests/test_video.py `
-  --video "PATH_TO_VIDEO" `
-  --image-dir "PATH_TO_TARGET_IMAGES" `
-  --output-dir "PATH_TO_RESULTS" `
-  --device cpu `
-  --no-reid
+```Shell
+uv run python tests/test_video.py --video "PATH_TO_VIDEO" --image-dir "PATH_TO_TARGET_IMAGES" --output-dir "PATH_TO_RESULTS" --mode pose_recognition
 ```
+
+Run `uv run python tests/test_video.py --help` for all available options.
 
 The annotated video is saved as `visualization.mp4` in the selected results directory. A color video does not provide depth, so detection, tracking, ReID, and pose estimation can be evaluated, but the generated follow command is not valid for 3D control.
-
