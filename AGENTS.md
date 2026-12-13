@@ -40,10 +40,10 @@ uv run python tests/test_video.py --video inputs/example.mp4 --image-dir inputs/
 Run pose recognition without registered-person matching:
 
 ```powershell
-uv run python tests/test_video.py --video inputs/example.mp4 --image-dir inputs/target --output-dir results/pose_demo --device cpu --no-reid --mode pose_recognition
+uv run python tests/test_video.py --video inputs/example.mp4 --output-dir results/pose_demo --device cpu --no-reid --mode pose_recognition
 ```
 
-Media paths are examples, not bundled test fixtures. The current runner always registers photos, including with `--no-reid`, so a valid image directory is still required. `--no-reid` selects the highest-confidence tracked person instead of matching the registered identity; OSNet extraction and BoT-SORT tracking still run.
+Media paths are examples, not bundled test fixtures. A valid image directory is required only when ReID is enabled. `--no-reid` skips photo registration, uses empty feature memory, and selects the highest-confidence tracked person instead of matching the registered identity; OSNet extraction and BoT-SORT tracking still run.
 
 Run deterministic pose checks:
 

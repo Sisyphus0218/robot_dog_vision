@@ -64,6 +64,13 @@ Gesture recognition:
 uv run python tests/test_video.py --video "PATH_TO_VIDEO" --image-dir "PATH_TO_TARGET_IMAGES" --output-dir "PATH_TO_RESULTS" --mode pose_recognition
 ```
 
+Without registered-person matching, reference photos can be omitted:
+
+```Shell
+uv run python tests/test_video.py --video "PATH_TO_VIDEO" --output-dir "PATH_TO_RESULTS" --no-reid --mode pose_recognition
+```
+
+
 Run `uv run python tests/test_video.py --help` for all available options.
 
 The annotated video is saved as `visualization.mp4` in the selected results directory. A color video does not provide depth, so detection, tracking, ReID, and pose estimation can be evaluated, but the generated follow command is not valid for 3D control.

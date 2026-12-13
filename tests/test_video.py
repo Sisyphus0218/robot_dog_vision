@@ -4,6 +4,7 @@ from pathlib import Path
 import numpy as np
 
 from robot_dog_vision import ControlMode, RobotDogVision, register
+from robot_dog_vision.feature import FeatureMemory
 from robot_dog_vision.follow_controller import RobotHardwareConfig
 from robot_dog_vision.source import VideoFileSource
 from robot_dog_vision.utils import FPSMeter
@@ -23,8 +24,8 @@ def parse_args():
     parser.add_argument(
         "--image-dir",
         type=Path,
-        required=True,
-        help="Directory containing target registration images.",
+        default=None,
+        help="Target registration images (required when ReID is enabled).",
     )
     parser.add_argument(
         "--output-dir",
@@ -50,22 +51,35 @@ def parse_args():
         default="cuda",
         help="Inference device.",
     )
-    return parser.parse_args()
+    args = parser.parse_args()
+    if args.reid and args.image_dir is None:
+        parser.error("--image-dir is required when ReID is enabled")
+    return args
 
 
 def test_video(
     video_path: str | Path,
-    image_dir: str | Path,
+    image_dir: str | Path | None,
     output_dir: str | Path,
     mode: ControlMode = ControlMode.HUMAN_FOLLOW,
     enable_reid: bool = True,
     device: str = "cuda",
 ) -> None:
-    target_feature_memory = register(
-        image_dir=image_dir,
-        output_dir=output_dir,
-        device=device,
-    )
+    if enable_reid:
+        if image_dir is None:
+            raise ValueError("ReID requires image_dir")
+        target_feature_memory = register(
+            image_dir=image_dir,
+            output_dir=output_dir,
+            device=device,
+        )
+    else:
+        target_feature_memory = FeatureMemory(
+            feature_dim=512,
+            short_term_capacity=100,
+            long_term_capacity=500,
+            device=device,
+        )
 
     source = VideoFileSource(
         name=Path(video_path).stem,
