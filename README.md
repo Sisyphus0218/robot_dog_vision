@@ -1,5 +1,7 @@
 # Robot Dog Vision
 
+[English](README.md) | [简体中文](README.zh-CN.md)
+
 A vision pipeline for target-person registration and tracking, pose and 3D position estimation, and robot-dog following control.
 
 ## Installation
@@ -50,7 +52,7 @@ uv run python scripts/download_checkpoints.py --checkpoints_dir checkpoints/cust
 
 ## Testing
 
-### Video File
+Provide a video and reference images of the target person to test person following or gesture recognition.
 
 Person following:
 
@@ -64,13 +66,14 @@ Gesture recognition:
 uv run python tests/test_video.py --video "PATH_TO_VIDEO" --image-dir "PATH_TO_TARGET_IMAGES" --output-dir "PATH_TO_RESULTS" --mode pose_recognition
 ```
 
-Without registered-person matching, reference photos can be omitted:
+If the video contains only one person, you can add `--no-reid` and omit `--image-dir`. The model will then select the person with the highest confidence in each frame as the tracking target.
 
 ```Shell
 uv run python tests/test_video.py --video "PATH_TO_VIDEO" --output-dir "PATH_TO_RESULTS" --no-reid --mode pose_recognition
 ```
 
-
 Run `uv run python tests/test_video.py --help` for all available options.
 
-The annotated video is saved as `visualization.mp4` in the selected results directory. A color video does not provide depth, so detection, tracking, ReID, and pose estimation can be evaluated, but the generated follow command is not valid for 3D control.
+Results are saved as `visualization.mp4` in the specified output directory, showing the target person's bounding box, skeleton, and runtime status.
+
+Color videos do not contain depth information, so they can only test person detection, tracking, target-person matching, and gesture recognition, not depth-based 3D following. To test a depth camera, refer to `tests/test_video.py` and write your own code.
